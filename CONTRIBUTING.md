@@ -92,10 +92,10 @@ or diagnostics.
 
 ## Local pilot archives
 
-Use Python 3.9 or later and the cached Cargo toolchain on macOS Apple Silicon
-or Linux ARM64. The build uses a fresh release target directory with default
-features disabled. It writes the archive and SHA-256 file under
-`target/dist/<package>/`. The archive contains only the CLI, recipient
+Use Python 3.9 or later and a cached Cargo toolchain with Rust documentation
+on macOS or Linux (ARM64 or x86-64). The build uses a fresh release target
+directory with default features disabled. It writes the archive and SHA-256
+file under `target/dist/<package>/`. The archive contains only the CLI, recipient
 README, the project license, third-party notices and the two formatter
 fixtures from the existing examples.
 The build remaps local source, home, Cargo cache, toolchain and build
@@ -167,6 +167,129 @@ runtime and test results. Keep artifacts and synthetic reports under
 `target/dist/`. See [archive verification in the README](README.md#verify-a-pilot-archive)
 for recipient commands.
 
+## Prepare a binary release
+
+Run [Prepare Zorki release](.github/workflows/release.yml) from `main` in
+GitHub Actions. Enter the stable Cargo version, such as `0.1.0`. The workflow
+builds the selected commit with Rust 1.91.0 on four GitHub-hosted runners.
+
+| Target | Runner |
+| --- | --- |
+| macOS ARM64 | `macos-15` |
+| macOS x86-64 | `macos-15-intel` |
+| Linux ARM64 | `ubuntu-22.04-arm` |
+| Linux x86-64 | `ubuntu-22.04` |
+
+Each job runs workspace tests and packaging tests, builds the CLI with
+default features disabled, and exercises the extracted archive with networking
+disabled. The assembly step requires all four targets and verifies the archive
+contents, checksums, and each SBOM against the pinned CycloneDX 1.6 schema.
+It also verifies the SBOM's archive identity and requires the `zorki-core`
+component to record the Cargo workspace release version. For each Linux
+archive, GNU `readelf` checks the system loader and the executable's glibc
+symbol version requirements against the 2.34 baseline.
+[GNU readelf manual](https://sourceware.org/binutils/docs/binutils/readelf.html)
+
+The SBOM describes the target-specific normal Cargo dependency inventory and
+records the archive SHA-256. System libraries and the Rust standard library
+are outside this Cargo inventory. The archive carries the Rust attribution
+notices separately.
+
+1. For a candidate run, leave **Attest the assets and create a draft for manual
+   publication** unchecked. Review the `release-assets` and `homebrew-formula`
+   artifacts. Record the full source commit SHA from the run summary.
+2. Select that option and enter the full SHA of the approved candidate in
+   `candidate_sha`. The draft run must resolve `main` to that SHA. If `main`
+   advanced, run and review a new candidate before preparing a draft.
+   Check the draft's commit, generated notes, and assets. The release includes
+   the four CLI archives, their `.sha256` and `.cdx.json` files, a `SHA256SUMS`
+   manifest, and `zorki-build-provenance.sigstore.json`. The workflow checks
+   that the asset directory matches the signed manifest exactly and uploads
+   the verified files and provenance bundle. An existing release or a tag
+   pointing to another commit stops draft preparation. If an upload stops
+   partway, inspect the existing draft before retrying.
+   [GitHub CLI release creation](https://cli.github.com/manual/gh_release_create)
+3. Before publishing, download all draft attachments into a new directory.
+   Verify `SHA256SUMS` against the approved full `candidate_sha` using the
+   downloaded bundle, then check the exact attachment set and file checksums.
+   Run these commands from a checkout whose `origin` points to
+   `zorki-labs/zorki`, with `candidate_sha` set and the approved commit
+   available locally. Set `tag` to the draft version.
+   [GitHub CLI asset downloads](https://cli.github.com/manual/gh_release_download)
+
+   ```sh
+   tag=v0.1.0
+   (
+     set -eu
+     review_dir=$(mktemp -d)
+     gh release download "$tag" --repo zorki-labs/zorki --dir "$review_dir"
+     gh attestation verify "$review_dir/SHA256SUMS" --repo zorki-labs/zorki \
+       --bundle "$review_dir/zorki-build-provenance.sigstore.json" \
+       --signer-workflow zorki-labs/zorki/.github/workflows/release.yml \
+       --source-ref refs/heads/main --source-digest "$candidate_sha" --deny-self-hosted-runners
+     python3 -B tools/distribution/assets.py --version "${tag#v}" --with-provenance "$review_dir"
+   )
+   ```
+
+   Proceed only if all checks succeed. Keep the verified attachments fixed
+   through publication. If the remote tag is absent, create it at the
+   approved SHA with a push without force.
+
+   ```sh
+   git push origin "$candidate_sha:refs/tags/$tag"
+   ```
+
+   Run the tag check immediately before clicking **Publish release** in
+   GitHub. It requires the remote tag to exist and resolve to the attested
+   SHA. Stop if the check fails. Keep the tag fixed through publication and
+   verify it and the published assets from a fresh download.
+   [GitHub Releases API](https://docs.github.com/en/rest/releases/releases#create-a-release)
+
+   ```sh
+   sh tools/distribution/check_tag.sh "$tag" "$candidate_sha" origin
+   ```
+
+To repeat assembly locally, install GNU Binutils (`readelf` or `greadelf`)
+and prepare the pinned schema and Python validator once. The schema download
+verifies each file against a locked SHA-256. With those inputs cached,
+assemble the four downloaded `native-<target>` artifact directories offline.
+
+```sh
+mkdir -p target/dist
+schema_dir="$PWD/target/dist/cyclonedx-1.6"
+python3 tools/distribution/sbom.py --fetch-schemas "$schema_dir"
+uv run --no-project --python 3.13 --with-requirements integrations/ci/requirements.txt \
+  python -c 'import jsonschema'
+ZORKI_CYCLONEDX_SCHEMA_DIR="$schema_dir" \
+  uv run --offline --no-project --python 3.13 --with-requirements integrations/ci/requirements.txt \
+    python tools/distribution/test_release.py
+uv run --offline --no-project --python 3.13 --with-requirements integrations/ci/requirements.txt \
+  python tools/distribution/release.py --version 0.1.0 --schema-dir "$schema_dir" \
+    --inputs native-builds --output prepared
+```
+
+To verify a published archive, download it and its `.sha256` file. On macOS
+use `shasum -a 256 -c` in place of `sha256sum --check`.
+
+```sh
+archive=zorki-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+sha256sum --check "$archive.sha256"
+gh attestation verify "$archive" --repo zorki-labs/zorki \
+  --signer-workflow zorki-labs/zorki/.github/workflows/release.yml \
+  --deny-self-hosted-runners
+```
+
+After the release is public, use the `homebrew-formula` artifact from that
+same run for `Formula/zorki.rb` in `zorki-labs/homebrew-tap`. Its platform
+URLs and checksums come from the verified archives. Test the formula against
+the published assets before merging it in the tap. The tap installs the CLI,
+license notices, and synthetic example from the archive. The archive README
+shows how to resolve the Homebrew prefix to a physical path before running the
+installed example. On Linux, the formula requires system glibc 2.34 or later
+for the loader used by the archive. `brew test` checks the example's `CAP-001`,
+`scripts/format.py:2` and complete coverage.
+[Homebrew tap guide](https://docs.brew.sh/How-to-Create-and-Maintain-a-Tap)
+
 ## Privacy review
 
 Describe the relevant checks in the change description. For documentation
@@ -203,6 +326,7 @@ Fetching build dependencies is separate from running the installed product.
 
 [The reference](packages/core/api/public-api.txt) lists reachable items from
 `zorki-core`, including fields, re-exports, methods and implementations.
+MCP callers can handle repeated keys through `zorki_core::mcp::ErrorKind::DuplicateJsonKey`.
 The inventory uses `cargo-public-api` 0.53.0, `nightly-2026-12-01` and
 `aarch64-apple-darwin` with the crate's default features. It omits blanket
 implementations and retains auto-trait implementations such as `Send`,

@@ -1,12 +1,25 @@
-# Zorki CLI pilot
+# Zorki CLI
+
+## From an unpacked archive
 
 Open a terminal in this directory after verifying the archive against the
-checksum provided by the pilot organizer.
+expected SHA-256 checksum obtained from your distribution channel.
 
 ```sh
 ./zorki --version
 ./zorki inspect ./example/report-format
 ./zorki explain CAP-001
+```
+
+## After installing through the Zorki Labs Homebrew tap
+
+On Linux, the formula requires system glibc 2.34 or later.
+
+```sh
+prefix=$(cd "$(brew --prefix zorki-labs/tap/zorki)" && pwd -P)
+"$prefix/bin/zorki" --version
+"$prefix/bin/zorki" inspect "$prefix/share/zorki/example/report-format"
+"$prefix/bin/zorki" explain CAP-001
 ```
 
 In the inspection, look for `CAP-001` at `scripts/format.py:2` and

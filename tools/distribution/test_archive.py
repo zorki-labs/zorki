@@ -27,6 +27,49 @@ PROJECT_LICENSE_TEXT = (pilot.ROOT / pilot.PROJECT_LICENSE).read_bytes()
 ELF = bytearray(64)
 ELF[:7] = b"\x7fELF\x02\x01\x01"
 ELF[16:20] = b"\x03\x00\xb7\x00"
+MACH = bytearray(32)
+MACH[:8] = b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01"
+MACH[12:16] = b"\x02\x00\x00\x00"
+HEADERS = {
+    "aarch64-apple-darwin": MACH,
+    "x86_64-apple-darwin": MACH[:4] + b"\x07\x00\x00\x01" + MACH[8:],
+    "aarch64-unknown-linux-gnu": ELF,
+    "x86_64-unknown-linux-gnu": ELF[:18] + b"\x3e\x00" + ELF[20:],
+}
+
+
+def write_fixture_archive(path, extra=None, edit=None, contents=b"synthetic\n", executable=ELF,
+                          project_license=PROJECT_LICENSE_TEXT):
+    identity = pilot.ARCHIVE_NAME.fullmatch(path.name)
+    package, target = identity["package"], identity["target"]
+    with tarfile.open(path, "w:gz", format=tarfile.USTAR_FORMAT) as archive:
+        for name, (entry_type, mode) in entry_layout(package).items():
+            if project_license is None and name == f"{package}/{pilot.PROJECT_LICENSE}":
+                continue
+            member = tarfile.TarInfo(name)
+            member.type = entry_type
+            member.mode = mode
+            if edit:
+                edit(member)
+            if member.isfile():
+                file = name.rsplit("/", 1)[-1]
+                payload = {
+                    "zorki": executable,
+                    pilot.PROJECT_LICENSE: project_license,
+                    pilot.THIRD_PARTY_LICENSES: (
+                        pilot.license_header(target)
+                        + b"Cargo dependency packages: 1\n\n"
+                        + b"## Rust Standard Library\n"
+                    ),
+                    pilot.RUST_COPYRIGHT: pilot.RUST_COPYRIGHT_TITLE,
+                }.get(file, contents)
+                member.size = len(payload)
+                archive.addfile(member, io.BytesIO(payload))
+            else:
+                archive.addfile(member)
+        if extra:
+            archive.addfile(extra)
+    path.with_name(path.name + ".sha256").write_bytes(checksum(path.name, path.read_bytes()))
 
 
 class ArchiveTests(unittest.TestCase):
@@ -38,36 +81,18 @@ class ArchiveTests(unittest.TestCase):
         self.sha_file = self.root / f"{self.archive.name}.sha256"
         self.destination = self.root / "Extraction"
 
-    def write_archive(self, extra=None, edit=None, contents=b"synthetic\n", executable=ELF,
-                      project_license=PROJECT_LICENSE_TEXT):
-        with tarfile.open(self.archive, "w:gz", format=tarfile.USTAR_FORMAT) as archive:
-            for name, (entry_type, mode) in entry_layout(PACKAGE).items():
-                if project_license is None and name == f"{PACKAGE}/{pilot.PROJECT_LICENSE}":
-                    continue
-                member = tarfile.TarInfo(name)
-                member.type = entry_type
-                member.mode = mode
-                if edit:
-                    edit(member)
-                if member.isfile():
-                    file = member.name.rsplit("/", 1)[-1]
-                    payload = {
-                        "zorki": executable,
-                        pilot.PROJECT_LICENSE: project_license,
-                        pilot.THIRD_PARTY_LICENSES: (
-                            pilot.license_header(LINUX)
-                            + b"Cargo dependency packages: 1\n\n"
-                            + b"## Rust Standard Library\n"
-                        ),
-                        pilot.RUST_COPYRIGHT: pilot.RUST_COPYRIGHT_TITLE,
-                    }.get(file, contents)
-                    member.size = len(payload)
-                    archive.addfile(member, io.BytesIO(payload))
-                else:
-                    archive.addfile(member)
-            if extra:
-                archive.addfile(extra)
-        self.sha_file.write_bytes(checksum(self.archive.name, self.archive.read_bytes()))
+    def write_archive(self, **kwargs):
+        write_fixture_archive(self.archive, **kwargs)
+
+    def test_native_headers_are_specific_to_the_target(self):
+        for target in TARGETS.values():
+            for actual, header in HEADERS.items():
+                with self.subTest(target=target, actual=actual):
+                    if target == actual:
+                        pilot.check_executable(header, target)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "executable format or architecture"):
+                            pilot.check_executable(header, target)
 
     def test_checksum_is_checked_before_tar_parsing_or_extraction(self):
         self.write_archive()

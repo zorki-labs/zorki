@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build or verify the local Zorki CLI pilot archive."""
+"""Build or verify a native Zorki CLI archive."""
 
 import argparse
 import gzip
@@ -22,7 +22,17 @@ import zlib
 ROOT = Path(__file__).resolve().parent.parent.parent
 TARGETS = {
     ("Darwin", "arm64"): "aarch64-apple-darwin",
+    ("Darwin", "x86_64"): "x86_64-apple-darwin",
     ("Linux", "aarch64"): "aarch64-unknown-linux-gnu",
+    ("Linux", "x86_64"): "x86_64-unknown-linux-gnu",
+}
+MACH_CPUS = {
+    "aarch64-apple-darwin": b"\x0c\x00\x00\x01",
+    "x86_64-apple-darwin": b"\x07\x00\x00\x01",
+}
+ELF_MACHINES = {
+    "aarch64-unknown-linux-gnu": b"\xb7\x00",
+    "x86_64-unknown-linux-gnu": b"\x3e\x00",
 }
 ARCHIVE_NAME = re.compile(
     r"(?P<package>zorki-(?P<version>[0-9]+\.[0-9]+\.[0-9]+"
@@ -68,20 +78,20 @@ def checksum(name, data):
 
 
 def check_executable(data, target):
-    if target == TARGETS[("Darwin", "arm64")]:
-        # Little-endian Mach-O 64-bit, CPU_TYPE_ARM64, MH_EXECUTE.
+    if target in MACH_CPUS:
+        # Little-endian Mach-O 64-bit, native CPU, MH_EXECUTE.
         valid = (
             len(data) >= 32
-            and data[:8] == b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01"
+            and data[:8] == b"\xcf\xfa\xed\xfe" + MACH_CPUS[target]
             and data[12:16] == b"\x02\x00\x00\x00"
         )
     else:
-        # Little-endian ELF64, executable or PIE, EM_AARCH64.
+        # Little-endian ELF64, executable or PIE, native machine.
         valid = (
             len(data) >= 64
             and data[:7] == b"\x7fELF\x02\x01\x01"
             and data[16:18] in (b"\x02\x00", b"\x03\x00")
-            and data[18:20] == b"\xb7\x00"
+            and data[18:20] == ELF_MACHINES.get(target)
         )
     if not valid:
         raise ValueError(f"Unexpected executable format or architecture for {target}.")
@@ -145,10 +155,10 @@ def check_project_license(data):
         raise ValueError("The project LICENSE differs from the official Apache-2.0 text.")
 
 
-def verify(path, destination=None):
+def verify(path, destination=None, *, verify_linux_abi=False):
     identity = ARCHIVE_NAME.fullmatch(path.name)
     if identity is None:
-        raise ValueError("Expected a Zorki pilot archive filename.")
+        raise ValueError("Expected a Zorki CLI archive filename.")
     # Pin both reads to one generation if the publication link is switched.
     path = path.parent.resolve(strict=True) / path.name
     data = read_regular(path)
@@ -161,6 +171,11 @@ def verify(path, destination=None):
     contents = inspect_archive(data, package)
     executable = contents[f"{package}/zorki"]
     check_executable(executable, target)
+    if verify_linux_abi and target.endswith("-linux-gnu"):
+        # The standalone archive verifier also runs without release tooling.
+        from linux_abi import check_linux_abi
+
+        check_linux_abi(executable, target)
     check_build_paths(executable, (ROOT,) if ROOT != ROOT.parent else ())
     check_project_license(contents[f"{package}/{PROJECT_LICENSE}"])
     licenses = contents[f"{package}/{THIRD_PARTY_LICENSES}"]
@@ -325,10 +340,10 @@ def release_notices(metadata, application, target, sysroot):
     }
 
 
-def build(requested_target):
+def build(requested_target, *, sbom=False):
     target = TARGETS.get((platform.system(), platform.machine()))
     if target is None or requested_target not in (None, target):
-        raise ValueError("Build on the matching Apple Silicon or Linux ARM64 host.")
+        raise ValueError("Build on the matching ARM64 or x86-64 macOS or Linux host.")
     project_license = read_regular(ROOT / PROJECT_LICENSE)
     check_project_license(project_license)
     metadata, application = release_metadata(target)
@@ -377,11 +392,20 @@ def build(requested_target):
         payloads[PROJECT_LICENSE] = project_license
         payloads["zorki"] = executable
         write_archive(archive, work, package, payloads)
-        sha_file.write_bytes(checksum(archive_name, read_regular(archive)))
+        data = read_regular(archive)
+        sha_file.write_bytes(checksum(archive_name, data))
         verify(archive)
+        if sbom:
+            from sbom import render_sbom
+
+            (pair / f"{package}.cdx.json").write_bytes(
+                render_sbom(metadata, application, target, hashlib.sha256(data).hexdigest()),
+            )
         published = publish_pair(output, work, package, pair)
     print(published / archive_name)
     print(published / sha_file.name)
+    if sbom:
+        print(published / f"{package}.cdx.json")
 
 
 def main():
@@ -389,13 +413,16 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     package = commands.add_parser("build", help="Build and package the native CLI.")
     package.add_argument("--target", choices=TARGETS.values())
+    package.add_argument(
+        "--sbom", action="store_true", help="Write a CycloneDX SBOM alongside the archive.",
+    )
     check = commands.add_parser("verify", help="Check the checksum and archive members.")
     check.add_argument("archive", type=Path)
     check.add_argument("--extract-to", type=Path, help="Extract to a new directory after validation.")
     args = parser.parse_args()
     try:
         if args.command == "build":
-            build(args.target)
+            build(args.target, sbom=args.sbom)
         else:
             _, package = verify(args.archive, args.extract_to)
             print(f"Verified {package}: SHA-256, archive contents and architecture.")

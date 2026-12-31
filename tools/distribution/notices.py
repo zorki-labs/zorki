@@ -7,10 +7,10 @@ NOTICE_PREFIXES = ("license", "licence", "copyright", "copying", "notice", "unli
 NOTICE_DIRECTORIES = {"license", "licenses", "licence", "licences", "notice", "notices"}
 
 
-def release_dependencies(metadata, application):
+def release_dependencies(metadata, application, *, include_workspace=False):
     packages = {package["id"]: package for package in metadata["packages"]}
     nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
-    workspace = set(metadata["workspace_members"])
+    excluded = {application} if include_workspace else set(metadata["workspace_members"])
     pending = [application]
     visited = set()
     while pending:
@@ -24,7 +24,7 @@ def release_dependencies(metadata, application):
             if any(edge["kind"] is None for edge in dependency["dep_kinds"])
         )
     return sorted(
-        (packages[identity] for identity in visited - workspace),
+        (packages[identity] for identity in visited - excluded),
         key=lambda package: (package["name"], package["version"], package["id"]),
     )
 
