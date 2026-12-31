@@ -1,0 +1,34 @@
+ZORKI | local discovery
+  0 assistant configuration files · 3 skills · 0 MCP servers
+  Scope  User and current directory (.)
+
+Assistant configurations
+  Codex | ~/.codex/config.toml
+    File not found
+  Cursor | ~/.cursor/mcp.json
+    File not found
+  Claude Code | ~/.claude.json
+    File not found
+
+Skills
+  User | ~/.agents/skills · Not found
+  User | ~/.claude/skills · Not found
+  User | ~/.cursor/skills · Not found
+  User | ~/.codex/skills · Not found
+  User | ~/.codex/skills/.system · Not found
+  Project | .agents/skills · 1 skill
+    lint-basics · example-org/skills (lock file) · 1 script
+  Project | .claude/skills · 1 skill
+    release-check · source unknown · 0 scripts
+  Project | .cursor/skills · 1 skill
+    workspace-notes · source unknown · 0 scripts
+
+MCP declarations
+  0 MCP servers
+
+Review
+  skills-lock.json · 1 entry
+  Lock-file evidence does not establish integrity or authorship.
+  Script counts cover regular files directly inside scripts/.
+  Active Skill selection and script execution are unknown.
+  Configuration files do not establish installation or runtime access.

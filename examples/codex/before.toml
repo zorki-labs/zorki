@@ -1,0 +1,7 @@
+[mcp_servers.tracker]
+url = "https://tracker.example.invalid/mcp"
+enabled_tools = ["issues.read"]
+
+[mcp_servers.docs]
+url = "https://docs.example.invalid/mcp"
+enabled = false

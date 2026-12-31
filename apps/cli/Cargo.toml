@@ -1,0 +1,56 @@
+[package]
+name = "zorki"
+description = "See what your AI agents can access."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+browser = [
+    "dep:axum", "dep:getrandom", "dep:open", "dep:prost", "dep:prost-build",
+    "dep:protoc-bin-vendored", "dep:rust-embed", "dep:subtle", "dep:tokio",
+    "dep:tonic", "dep:tonic-prost", "dep:tonic-prost-build", "dep:tonic-web",
+    "dep:tower-http",
+]
+
+[dependencies]
+clap = { version = "4.6", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+zorki-core = { path = "../../packages/core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-width = "0.2"
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio"], optional = true }
+getrandom = { version = "0.3", optional = true }
+open = { version = "5", optional = true }
+prost = { version = "0.14", optional = true }
+rust-embed = { version = "8", features = ["debug-embed"], optional = true }
+subtle = { version = "2", optional = true }
+tokio = { version = "1", features = ["macros", "net", "rt", "signal", "sync", "time"], optional = true }
+tonic = { version = "0.14", optional = true }
+tonic-prost = { version = "0.14", optional = true }
+tonic-web = { version = "0.14", optional = true }
+tower-http = { version = "0.6", features = ["limit"], optional = true }
+
+[build-dependencies]
+prost-build = { version = "0.14", optional = true }
+protoc-bin-vendored = { version = "3", optional = true }
+tonic-prost-build = { version = "0.14", optional = true }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+getrandom = "0.3"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+rustix = { version = "1.1", features = ["fs", "process"] }
+
+[target.'cfg(windows)'.dependencies]
+cap-fs-ext = "4.0.3"
+cap-std = "4.0.3"
+
+[lints]
+workspace = true

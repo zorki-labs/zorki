@@ -1,0 +1,254 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, Write};
+
+use zorki_core::evidence::Capability;
+use zorki_core::evidence::{CodeMatch, Lines, TextEvidence};
+use zorki_core::inventory::Inventory;
+use zorki_core::skill_package::{
+    CapabilitySources, PackageFiles, PackageReview, PackageSummary, Script, ScriptOutcome,
+};
+
+use super::inventory::{plural, safe_text, wrapped};
+use super::review::{capability_label, skill_path};
+
+pub(super) fn render_coverage_counts(
+    out: &mut impl Write,
+    summary: &PackageSummary,
+) -> io::Result<()> {
+    for (label, count) in [
+        ("Partially inspected", summary.incomplete),
+        ("Scripts skipped", summary.skipped),
+        ("Unsupported extensions", summary.unsupported),
+        ("Nested directories", summary.nested),
+        ("No scripts directory", summary.absent),
+        ("Empty scripts directory", summary.empty),
+        ("Unavailable package inputs", summary.unavailable),
+    ] {
+        if count != 0 {
+            writeln!(out, "    {label:<26}{count}")?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn render_observations(
+    out: &mut impl Write,
+    inventory: &Inventory,
+    packages: &PackageReview,
+    verbose: bool,
+) -> io::Result<()> {
+    let summary = packages.summary();
+    let count = summary.observed_pairs();
+    writeln!(
+        out,
+        "\n  {count} code {} to review",
+        plural(count, "capability", "capabilities")
+    )?;
+    if count == 0 && summary.has_complete_scripts() {
+        writeln!(
+            out,
+            "  No supported operations recognized in the inspected scripts."
+        )?;
+    }
+    for (capability, count) in summary.code_skills() {
+        if count > 0 {
+            writeln!(
+                out,
+                "    {} · {count} {}",
+                capability_label(capability),
+                plural(count, "skill", "skills")
+            )?;
+        }
+    }
+    let names: BTreeMap<_, _> = inventory
+        .inputs()
+        .groups()
+        .iter()
+        .flat_map(|location| &location.skills)
+        .map(|skill| (skill.id(), skill.name()))
+        .collect();
+    let shared_names: BTreeSet<_> = inventory
+        .same_names()
+        .iter()
+        .map(|group| group.name.as_str())
+        .collect();
+    for entry in packages.packages() {
+        let sources = entry.observed_capabilities();
+        if sources.len() == 0 {
+            continue;
+        }
+        let name = names.get(&entry.skill()).copied().unwrap_or_default();
+        let path =
+            (verbose || shared_names.contains(name)).then(|| skill_path(inventory, entry.skill()));
+        for sources in sources {
+            let capability = sources.capability;
+            writeln!(out)?;
+            wrapped(
+                out,
+                "  ",
+                &format!(
+                    "{}  {} · {}",
+                    capability.id(),
+                    capability_label(capability),
+                    safe_text(name)
+                ),
+            )?;
+            if let Some(path) = &path {
+                wrapped(out, "    ", path)?;
+            }
+            render_sources(out, &sources)?;
+            if sources.code_match() == CodeMatch::Observed && sources.text.lacks_direct() {
+                wrapped(out, "    ", capability_check(capability))?;
+            }
+        }
+    }
+    if verbose {
+        wrapped(
+            out,
+            "  ",
+            "These static patterns cover selected Python and shell operations. Matching text and code provide separate observations.",
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) fn render_sources(
+    out: &mut impl Write,
+    sources: &CapabilitySources<'_>,
+) -> io::Result<()> {
+    for location in sources.code_locations() {
+        reference(out, "Code", &safe_text(location.path), location.lines)?;
+    }
+    match sources.text {
+        TextEvidence::Unknown(_) => writeln!(out, "    Instructions  Unknown")?,
+        TextEvidence::Absent => writeln!(
+            out,
+            "    Instructions  No matching direct instruction detected"
+        )?,
+        TextEvidence::ExampleOnly(example) => {
+            writeln!(out, "    Instructions  Only example evidence recognized")?;
+            reference(out, "Example", "SKILL.md", example)?;
+        }
+        TextEvidence::Direct(instruction) => {
+            reference(out, "Instructions", "SKILL.md", instruction)?
+        }
+        TextEvidence::DirectAndExample {
+            instruction,
+            example,
+        } => {
+            reference(out, "Instructions", "SKILL.md", instruction)?;
+            reference(out, "Example", "SKILL.md", example)?;
+        }
+    }
+    let message = match sources.code_match() {
+        CodeMatch::Observed => return Ok(()),
+        CodeMatch::Absent => {
+            "No matching operation recognized in the inspected scripts. Other implementations remain possible."
+        }
+        CodeMatch::NoSupportedScripts => "Code          No supported scripts inspected",
+        CodeMatch::Unknown => "Code          Unknown · package inspection incomplete",
+    };
+    wrapped(out, "    ", message)
+}
+
+pub(super) fn capability_check(capability: Capability) -> &'static str {
+    match capability {
+        Capability::NetworkAccess => "Check whether this Skill needs a network request.",
+        Capability::ProgramExecution => "Check which program the Skill needs to run.",
+        Capability::FileWrites => "Check which file writes the Skill needs.",
+        Capability::DependencyInstallation => {
+            "Check which dependency installations the Skill needs."
+        }
+        Capability::CredentialReferences => "Check why the Skill needs a credential reference.",
+    }
+}
+
+pub(super) fn reference(
+    out: &mut impl Write,
+    kind: &str,
+    path: &str,
+    lines: Lines,
+) -> io::Result<()> {
+    let additional = lines.additional;
+    let suffix = if additional == 0 {
+        String::new()
+    } else {
+        format!(
+            " · +{additional} matching {}",
+            plural(additional, "line", "lines")
+        )
+    };
+    wrapped(
+        out,
+        "    ",
+        &format!("{kind:<12}  {path}:{}{suffix}", lines.first),
+    )
+}
+
+pub(super) fn render_coverage(
+    out: &mut impl Write,
+    inventory: &Inventory,
+    packages: &PackageReview,
+    verbose: bool,
+) -> io::Result<()> {
+    let summary = packages.summary();
+    writeln!(out, "    {:<26}{}", "Scripts inspected", summary.inspected)?;
+    render_coverage_counts(out, summary)?;
+
+    for entry in packages.packages() {
+        let path = || skill_path(inventory, entry.skill());
+        match entry.files() {
+            PackageFiles::Absent if verbose => {
+                wrapped(out, "    ", &path())?;
+                writeln!(out, "      No scripts directory")?;
+            }
+            PackageFiles::ManifestUnavailable => {
+                wrapped(out, "    ", &path())?;
+                writeln!(
+                    out,
+                    "      Scripts skipped because the manifest was unavailable"
+                )?;
+            }
+            PackageFiles::Skipped(issue) => {
+                wrapped(out, "    ", &path())?;
+                writeln!(out, "      scripts/ · {issue}")?;
+            }
+            PackageFiles::Listed(files) => {
+                let mut header = false;
+                for file in files {
+                    if !verbose && file.outcome.problem().is_none() {
+                        continue;
+                    }
+                    if !header {
+                        wrapped(out, "    ", &path())?;
+                        header = true;
+                    }
+                    render_script(out, "      ", file)?;
+                }
+                if files.is_empty() && verbose {
+                    wrapped(out, "    ", &path())?;
+                    writeln!(out, "      Empty scripts directory")?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn render_script(out: &mut impl Write, indent: &str, file: &Script) -> io::Result<()> {
+    let description = match &file.outcome {
+        ScriptOutcome::Skipped(issue) => issue.to_string(),
+        ScriptOutcome::Inspected(result) => match result.problem {
+            Some(issue) => format!("Partially inspected · {issue}"),
+            None => "Inspected".into(),
+        },
+        ScriptOutcome::Unsupported => "Unsupported extension".into(),
+        ScriptOutcome::Nested => "Nested directory outside this scan".into(),
+    };
+    let detail = match file.relative_path() {
+        Some(path) => format!("{} · {description}", safe_text(path)),
+        None => format!("scripts/ · {description}"),
+    };
+    wrapped(out, indent, &detail)
+}

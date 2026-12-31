@@ -1,0 +1,65 @@
+# Zorki design review. Synthetic data only. Do not install as a live configuration.
+
+[mcp_servers.builds]
+url = "https://builds.example.invalid/mcp"
+enabled_tools = ["jobs.list", "jobs.read", "runs.read", "runs.list", "logs.read", "pipelines.list", "pipelines.read", "artifacts.list", "artifacts.read"]
+
+[mcp_servers.calendar]
+url = "https://calendar.example.invalid/mcp"
+enabled_tools = ["events.read", "events.create", "events.search", "events.update", "calendars.list", "calendars.read", "availability.read", "attendees.list", "reminders.read"]
+enabled = false
+
+[mcp_servers.catalog]
+url = "https://catalog.example.invalid/mcp"
+enabled_tools = ["services.list", "services.read", "owners.read", "owners.list", "tags.list", "resources.list", "resources.read", "domains.read", "domains.list"]
+
+[mcp_servers.customer-support-europe-west-regional-knowledge-base]
+url = "https://customer-support-europe-west-regional-knowledge-base.example.invalid/mcp"
+enabled_tools = ["articles.list", "articles.read", "articles.search", "articles.revisions.list", "articles.revisions.read", "articles.translations.list", "articles.translations.read", "categories.list", "knowledge_base.articles.translations.publication_status.update"]
+
+[mcp_servers.design]
+url = "https://design.example.invalid/mcp"
+enabled_tools = ["projects.list", "teams.list", "comments.read", "comments.list", "libraries.read", "components.list", "styles.list", "files.list", "files.read"]
+
+[mcp_servers.docs]
+url = "https://docs.example.invalid/mcp"
+enabled_tools = ["pages.read", "pages.list", "pages.search", "pages.create", "pages.update", "spaces.list", "spaces.read", "comments.read", "attachments.list"]
+enabled = true
+
+[mcp_servers.messaging]
+url = "https://messaging.example.invalid/mcp"
+enabled_tools = ["channels.read", "channels.list", "messages.read", "messages.search", "threads.read", "reactions.list", "profiles.read", "groups.list", "users.list", "messages.send"]
+
+[mcp_servers.metrics]
+enabled_tools = ["dashboards.read", "dashboards.list", "alerts.list", "alerts.read", "queries.run", "metrics.list", "metrics.describe", "annotations.read", "panels.read"]
+command = "zorki-synthetic-metrics-placeholder"
+
+[mcp_servers.notebooks]
+url = "https://notebooks.example.invalid/mcp"
+enabled_tools = ["books.list", "books.read", "notes.list", "notes.read", "notes.search", "tags.read", "tags.list", "links.list", "links.read"]
+
+[mcp_servers.repo]
+url = "https://repo.example.invalid/mcp"
+enabled_tools = ["repos.list", "repos.read", "branches.list", "branches.read", "commits.list", "commits.read", "pull_requests.read", "pull_requests.list", "pull_requests.create"]
+
+[mcp_servers.sandbox]
+url = "https://sandbox.example.invalid/mcp"
+
+[mcp_servers.status]
+url = "https://status.example.invalid/mcp"
+enabled_tools = ["services.read", "services.list", "incidents.read", "incidents.list", "maintenance.list", "components.read", "components.list", "history.read", "updates.list"]
+
+[mcp_servers.storage]
+url = "https://storage.example.invalid/mcp"
+enabled_tools = ["files.list", "files.read", "files.write", "folders.list", "folders.create", "shares.read", "shares.create", "versions.list", "versions.read"]
+disabled_tools = ["files.write"]
+
+[mcp_servers.tracker]
+url = "https://tracker.example.invalid/mcp"
+enabled_tools = ["issues.read", "issues.create", "issues.search", "labels.list", "projects.list", "milestones.read", "comments.read", "comments.create", "issues.update", "issues.archive"]
+
+[mcp_servers.warehouse]
+url = "https://warehouse.example.invalid/mcp"
+enabled_tools = ["schemas.list", "schemas.read", "tables.list", "tables.read", "columns.list", "columns.read", "queries.explain", "views.list", "exports.read"]
+tool_timeout_sec = 30
+disabled_tools = ["exports.create"]

@@ -1,0 +1,17 @@
+ZORKI | Skills Security Review
+  User + Project · 2 skills · 2 bodies reviewed · 0 findings
+  Ruleset skills-v3 · 4 rules
+
+  No supported capabilities observed in the reviewed bodies.
+
+  Coverage
+    Instruction bodies        2/2
+    Companion scripts         Not analyzed
+    Plugin skills             Outside this scan
+
+  No security rule matches in the reviewed bodies.
+
+Same-name instructions
+  lint-basics · matching · 2 reviewed · 0 unknown
+
+  Static observations only. Permissions, execution and transfers are unknown.

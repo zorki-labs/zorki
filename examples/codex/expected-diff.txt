@@ -1,0 +1,20 @@
+ZORKI | configuration diff
+
+Sources
+  Before "before.toml" | Codex mcp_servers (2 servers)
+  After "after.toml" | Codex mcp_servers (2 servers)
+
+Codex
+  mcp_servers.docs [disabled, streamable HTTP, no explicit allow list] / enabled / url
+  mcp_servers.tracker [enabled by default, streamable HTTP, explicit allow list] / url
+    "issues.read" [allow-listed] | enabled_tools
+    + "issues.update" [allow-listed] | enabled_tools
+
+Changes (1)
+  mcp_servers.tracker
+    + "issues.update" | added to the allow list (before: no explicit rule)
+      Before "before.toml" | mcp_servers.tracker.enabled_tools = ["issues.read"]
+      After "after.toml" | mcp_servers.tracker.enabled_tools = ["issues.read", "issues.update"]
+
+Scope: declared settings from one layer per file. Tool availability, account permissions, and tool calls remain unverified.
+What to check: confirm the change was intentional in the cited settings.

@@ -1,0 +1,645 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:zorki:schema:inspect:v1",
+  "title": "Zorki inspect evidence v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "kind": {
+      "const": "zorki.inspect"
+    },
+    "producer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "ruleset": {
+          "$ref": "#/$defs/version"
+        },
+        "script_analyzer": {
+          "$ref": "#/$defs/version"
+        }
+      },
+      "required": [
+        "version",
+        "ruleset",
+        "script_analyzer"
+      ]
+    },
+    "scope": {
+      "const": "selected_package"
+    },
+    "coverage": {
+      "$ref": "#/$defs/coverage"
+    },
+    "summary": {
+      "$ref": "#/$defs/summary"
+    },
+    "findings": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 4096,
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    },
+    "capabilities": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 4096,
+      "items": {
+        "$ref": "#/$defs/capability"
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "kind",
+    "producer",
+    "scope",
+    "coverage",
+    "summary",
+    "findings",
+    "capabilities"
+  ],
+  "$defs": {
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}(?![\\s\\S])"
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4096
+    },
+    "firstLine": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1048576
+    },
+    "additionalLines": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1048575
+    },
+    "scriptPath": {
+      "type": "string",
+      "pattern": "^scripts/(?!\\.{1,2}(?![\\s\\S]))(?!\\(unavailable name\\)(?![\\s\\S]))[^/\\\\:\\u0000-\\u001F\\u007F-\\u009F\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]+(?![\\s\\S])"
+    },
+    "withheldPathRule": {
+      "if": {
+        "properties": {
+          "path": {
+            "type": "null"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "then": {
+        "required": [
+          "path_withheld"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "path_withheld"
+          ]
+        }
+      }
+    },
+    "manifestLocation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "const": "SKILL.md"
+        },
+        "first_line": {
+          "$ref": "#/$defs/firstLine"
+        },
+        "additional_lines": {
+          "$ref": "#/$defs/additionalLines"
+        }
+      },
+      "required": [
+        "path",
+        "first_line",
+        "additional_lines"
+      ]
+    },
+    "scriptLocation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/scriptPath"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path_withheld": {
+          "const": true
+        },
+        "first_line": {
+          "$ref": "#/$defs/firstLine"
+        },
+        "additional_lines": {
+          "$ref": "#/$defs/additionalLines"
+        }
+      },
+      "required": [
+        "path",
+        "first_line",
+        "additional_lines"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/withheldPathRule"
+        }
+      ]
+    },
+    "manifestReason": {
+      "enum": [
+        "not_checked",
+        "missing",
+        "link",
+        "unsafe_entry",
+        "unreadable",
+        "unavailable",
+        "file_limit",
+        "byte_limit",
+        "entry_limit",
+        "unclosed_frontmatter",
+        "invalid_utf8",
+        "not_reviewed",
+        "manifest_capabilities_not_checked"
+      ]
+    },
+    "directoryReason": {
+      "enum": [
+        "not_checked",
+        "missing",
+        "link",
+        "unsafe_entry",
+        "unreadable",
+        "unavailable",
+        "file_limit",
+        "byte_limit",
+        "entry_limit",
+        "manifest_unavailable"
+      ]
+    },
+    "scriptReason": {
+      "enum": [
+        "not_checked",
+        "missing",
+        "link",
+        "unsafe_entry",
+        "unreadable",
+        "unavailable",
+        "file_limit",
+        "byte_limit",
+        "entry_limit",
+        "unsupported_encoding",
+        "binary",
+        "syntax",
+        "analyzer_limit"
+      ]
+    },
+    "gap": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "scope": {
+              "const": "manifest"
+            },
+            "path": {
+              "const": "SKILL.md"
+            },
+            "reason": {
+              "$ref": "#/$defs/manifestReason"
+            }
+          },
+          "required": [
+            "scope",
+            "path",
+            "reason"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "scope": {
+              "const": "scripts_directory"
+            },
+            "reason": {
+              "$ref": "#/$defs/directoryReason"
+            }
+          },
+          "required": [
+            "scope",
+            "reason"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "scope": {
+              "const": "script"
+            },
+            "path": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/scriptPath"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "path_withheld": {
+              "const": true
+            },
+            "state": {
+              "enum": [
+                "skipped",
+                "incomplete"
+              ]
+            },
+            "reason": {
+              "$ref": "#/$defs/scriptReason"
+            }
+          },
+          "required": [
+            "scope",
+            "path",
+            "state",
+            "reason"
+          ],
+          "allOf": [
+            {
+              "$ref": "#/$defs/withheldPathRule"
+            }
+          ]
+        }
+      ]
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "complete",
+            "partial"
+          ]
+        },
+        "body": {
+          "enum": [
+            "empty",
+            "reviewed",
+            "unavailable"
+          ]
+        },
+        "code": {
+          "enum": [
+            "complete",
+            "no_supported_scripts",
+            "partial"
+          ]
+        },
+        "gaps": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 4097,
+          "items": {
+            "$ref": "#/$defs/gap"
+          }
+        }
+      },
+      "required": [
+        "status",
+        "body",
+        "code",
+        "gaps"
+      ],
+      "if": {
+        "properties": {
+          "status": {
+            "const": "complete"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "gaps": {
+            "maxItems": 0
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "gaps": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bodies_reviewed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "scripts_inspected": {
+          "$ref": "#/$defs/count"
+        },
+        "scripts_incomplete": {
+          "$ref": "#/$defs/count"
+        },
+        "scripts_skipped": {
+          "$ref": "#/$defs/count"
+        },
+        "unsupported_entries": {
+          "$ref": "#/$defs/count"
+        },
+        "nested_directories": {
+          "$ref": "#/$defs/count"
+        },
+        "absent_directories": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "empty_directories": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "unavailable_inputs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "findings": {
+          "$ref": "#/$defs/count"
+        },
+        "observed_capabilities": {
+          "$ref": "#/$defs/count"
+        }
+      },
+      "required": [
+        "bodies_reviewed",
+        "scripts_inspected",
+        "scripts_incomplete",
+        "scripts_skipped",
+        "unsupported_entries",
+        "nested_directories",
+        "absent_directories",
+        "empty_directories",
+        "unavailable_inputs",
+        "findings",
+        "observed_capabilities"
+      ]
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^SKL-[0-9]{3,}(?![\\s\\S])"
+        },
+        "priority": {
+          "enum": [
+            "high",
+            "medium",
+            "info"
+          ]
+        },
+        "confidence": {
+          "enum": [
+            "high",
+            "medium"
+          ]
+        },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "instruction"
+            },
+            "path": {
+              "const": "SKILL.md"
+            },
+            "first_line": {
+              "$ref": "#/$defs/firstLine"
+            },
+            "additional_lines": {
+              "$ref": "#/$defs/additionalLines"
+            }
+          },
+          "required": [
+            "kind",
+            "path",
+            "first_line",
+            "additional_lines"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "priority",
+        "confidence",
+        "evidence"
+      ]
+    },
+    "textEvidence": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "const": "unknown"
+            },
+            "reason": {
+              "$ref": "#/$defs/manifestReason"
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "const": "absent"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "const": "example_only"
+            },
+            "example": {
+              "$ref": "#/$defs/manifestLocation"
+            }
+          },
+          "required": [
+            "state",
+            "example"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "const": "direct"
+            },
+            "instruction": {
+              "$ref": "#/$defs/manifestLocation"
+            }
+          },
+          "required": [
+            "state",
+            "instruction"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "const": "direct_and_example"
+            },
+            "instruction": {
+              "$ref": "#/$defs/manifestLocation"
+            },
+            "example": {
+              "$ref": "#/$defs/manifestLocation"
+            }
+          },
+          "required": [
+            "state",
+            "instruction",
+            "example"
+          ]
+        }
+      ]
+    },
+    "codeEvidence": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "const": "observed"
+            },
+            "locations": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4096,
+              "items": {
+                "$ref": "#/$defs/scriptLocation"
+              }
+            }
+          },
+          "required": [
+            "state",
+            "locations"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "const": "absent"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "const": "no_supported_scripts"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "const": "unknown"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        }
+      ]
+    },
+    "capability": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^CAP-[0-9]{3,}(?![\\s\\S])"
+        },
+        "text": {
+          "$ref": "#/$defs/textEvidence"
+        },
+        "code": {
+          "$ref": "#/$defs/codeEvidence"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "code"
+      ]
+    }
+  }
+}

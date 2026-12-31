@@ -1,0 +1,492 @@
+use std::collections::BTreeMap;
+
+use zorki_core::coverage::{BodyCoverage, Coverage, SkipReason};
+use zorki_core::coverage::{CodeCoverage, Problem};
+use zorki_core::coverage::{InspectionKind, InspectionOutcome, InspectionReason};
+use zorki_core::evidence::Capability;
+use zorki_core::evidence::{CodeLocation, CodeMatch, Language, Lines, TextEvidence};
+use zorki_core::inventory::{
+    ArtifactIdRef, InputIssue, MetadataIssue, ProjectScope, Resources, Scope, SkillId,
+    SkillLocation, SourceId, SourceKind, build_inventory,
+};
+use zorki_core::skill_package::{
+    PackageFiles, Script, ScriptOutcome, UNAVAILABLE_SCRIPT_LABEL, inspect,
+};
+use zorki_core::skill_review::{
+    AnalysisOptions, CapabilityCounts, CapabilityMode, Inspection, ReviewBuilder,
+};
+
+const HEADER: &[u8] = b"---\nname: fixture\ndescription: Check reports.\n---\n";
+const DIRECT: &[u8] = b"Download the documentation from the public website.\n";
+const EXAMPLE: &[u8] = b"```sh\ncurl docs.invalid/reference\n```\n";
+const SCRIPT: &[u8] = b"# fixture\ncurl docs.invalid/reference\ncurl docs.invalid/another\n";
+const NETWORK: Capability = Capability::NetworkAccess;
+const RESOURCES: Resources = Resources {
+    scripts: Err(InputIssue::NotChecked),
+    references: Err(InputIssue::NotChecked),
+    assets: Err(InputIssue::NotChecked),
+};
+
+fn selected(manifest: &[u8], files: PackageFiles) -> Inspection {
+    selected_with_options(AnalysisOptions::default(), manifest, files)
+}
+
+fn selected_with_options(
+    options: AnalysisOptions,
+    manifest: &[u8],
+    files: PackageFiles,
+) -> Inspection {
+    let mut review = ReviewBuilder::new(options);
+    let skill = review.inspect_skill(
+        SkillId {
+            source: SourceId::SELECTED_PACKAGE,
+            relative_path: "SKILL.md".parse().unwrap(),
+        },
+        "Unnamed Skill".into(),
+        Ok(manifest),
+        RESOURCES,
+    );
+    review.finish_selected(skill, files)
+}
+
+fn script(path: &str, data: &[u8]) -> Script {
+    Script {
+        path: path.into(),
+        outcome: ScriptOutcome::Inspected(inspect(Language::Shell, data).unwrap()),
+    }
+}
+
+fn line(first: usize) -> Lines {
+    Lines {
+        first,
+        additional: 0,
+    }
+}
+
+#[test]
+fn skipped_manifest_capabilities_keep_code_evidence() {
+    let inspection = selected_with_options(
+        AnalysisOptions {
+            manifest_capabilities: CapabilityMode::Skip,
+        },
+        &[HEADER, DIRECT].concat(),
+        PackageFiles::Listed(vec![script("scripts/fetch.sh", SCRIPT)]),
+    );
+    let package = inspection.package();
+    assert!(!inspection.review().manifest_capabilities_enabled());
+    assert_eq!(inspection.review().body_coverage(), BodyCoverage::Reviewed);
+    assert_eq!(package.body_status(), Ok(()));
+    let unknown = TextEvidence::Unknown(SkipReason::ManifestCapabilitiesNotChecked);
+    assert_eq!(package.sources(NETWORK).text, unknown);
+    assert_eq!(package.sources(Capability::ProgramExecution).text, unknown);
+    assert_eq!(package.sources(NETWORK).code_match(), CodeMatch::Observed);
+    assert_eq!(package.code_coverage(), CodeCoverage::Complete);
+    assert_eq!(inspection.review().coverage(), Coverage::Partial);
+    let [gap] = inspection.review().gaps() else {
+        panic!("expected a manifest capability coverage gap");
+    };
+    assert_eq!(gap.reason, SkipReason::ManifestCapabilitiesNotChecked);
+    assert_eq!(gap.relative_path(), Some("SKILL.md"));
+    let capability_checks: Vec<_> = inspection
+        .review()
+        .inspection_records()
+        .filter(|record| record.operation == InspectionKind::ManifestCapabilities)
+        .collect();
+    assert_eq!(capability_checks, [gap.inspection_record()]);
+    assert_eq!(
+        capability_checks[0].outcome,
+        InspectionOutcome::Skipped(InspectionReason::Body(
+            SkipReason::ManifestCapabilitiesNotChecked
+        )),
+    );
+}
+
+#[test]
+fn a_review_can_observe_both_manifest_and_script_capabilities() {
+    let inspection = selected(
+        &[HEADER, DIRECT].concat(),
+        PackageFiles::Listed(vec![script("scripts/fetch.sh", SCRIPT)]),
+    );
+    assert!(inspection.review().manifest_capabilities_enabled());
+    assert_eq!(inspection.review().coverage(), Coverage::Complete);
+    let network = inspection.package().sources(NETWORK);
+    assert_eq!(network.text, TextEvidence::Direct(line(5)));
+    assert_eq!(network.code_match(), CodeMatch::Observed);
+}
+
+#[test]
+fn text_comparison_preserves_all_states_and_physical_lines() {
+    for (body, expected) in [
+        (
+            b"\xffSYNTHETIC_OMITTED".as_slice(),
+            TextEvidence::Unknown(SkipReason::InvalidUtf8),
+        ),
+        (b"Format the report.".as_slice(), TextEvidence::Absent),
+        (EXAMPLE, TextEvidence::ExampleOnly(line(6))),
+        (DIRECT, TextEvidence::Direct(line(5))),
+        (
+            &[DIRECT, EXAMPLE].concat(),
+            TextEvidence::DirectAndExample {
+                instruction: line(5),
+                example: line(7),
+            },
+        ),
+    ] {
+        let result = selected(
+            &[HEADER, body].concat(),
+            PackageFiles::Listed(vec![script("scripts/fetch.sh", SCRIPT)]),
+        );
+        let package = result.package();
+        let evidence = package.sources(NETWORK);
+        assert_eq!(evidence.text, expected);
+        assert_eq!(evidence.code_match(), CodeMatch::Observed);
+        assert_eq!(evidence.code_coverage, CodeCoverage::Complete);
+        assert_eq!(
+            evidence.code_locations().collect::<Vec<_>>(),
+            [CodeLocation {
+                path: "scripts/fetch.sh",
+                lines: Lines {
+                    first: 2,
+                    additional: 1
+                },
+            }]
+        );
+        let unknown = matches!(expected, TextEvidence::Unknown(_));
+        assert_eq!(
+            result.review().coverage(),
+            if unknown {
+                Coverage::Partial
+            } else {
+                Coverage::Complete
+            }
+        );
+        assert!(!format!("{result:?}").contains("SYNTHETIC_OMITTED"));
+    }
+}
+
+#[test]
+fn script_scope_and_code_availability_are_independent() {
+    let unsupported = || {
+        PackageFiles::Listed(vec![
+            Script {
+                path: "scripts/notes.txt".into(),
+                outcome: ScriptOutcome::Unsupported,
+            },
+            Script {
+                path: "scripts/nested".into(),
+                outcome: ScriptOutcome::Nested,
+            },
+        ])
+    };
+    for (files, coverage, matching, counts) in [
+        (
+            PackageFiles::Absent,
+            CodeCoverage::NoSupportedScripts,
+            CodeMatch::NoSupportedScripts,
+            [0, 0, 0, 0, 0, 1, 0, 0],
+        ),
+        (
+            PackageFiles::Listed(vec![]),
+            CodeCoverage::NoSupportedScripts,
+            CodeMatch::NoSupportedScripts,
+            [0, 0, 0, 0, 0, 0, 1, 0],
+        ),
+        (
+            unsupported(),
+            CodeCoverage::NoSupportedScripts,
+            CodeMatch::NoSupportedScripts,
+            [0, 0, 0, 1, 1, 0, 0, 0],
+        ),
+        (
+            PackageFiles::ManifestUnavailable,
+            CodeCoverage::Partial,
+            CodeMatch::Unknown,
+            [0, 0, 0, 0, 0, 0, 0, 1],
+        ),
+        (
+            PackageFiles::Skipped(InputIssue::Unreadable),
+            CodeCoverage::Partial,
+            CodeMatch::Unknown,
+            [0, 0, 0, 0, 0, 0, 0, 1],
+        ),
+        (
+            PackageFiles::Listed(vec![Script {
+                path: "scripts/lost.sh".into(),
+                outcome: ScriptOutcome::Skipped(Problem::Input(InputIssue::Unreadable)),
+            }]),
+            CodeCoverage::Partial,
+            CodeMatch::Unknown,
+            [0, 0, 1, 0, 0, 0, 0, 0],
+        ),
+        (
+            PackageFiles::Listed(vec![script("scripts/neutral.sh", b"printf 'report'\n")]),
+            CodeCoverage::Complete,
+            CodeMatch::Absent,
+            [1, 0, 0, 0, 0, 0, 0, 0],
+        ),
+        (
+            PackageFiles::Listed(vec![script(
+                "scripts/partial.sh",
+                &[SCRIPT, b"printf 'SYNTHETIC_INPUT\n"].concat(),
+            )]),
+            CodeCoverage::Partial,
+            CodeMatch::Observed,
+            [1, 1, 0, 0, 0, 0, 0, 0],
+        ),
+    ] {
+        let result = selected(HEADER, files);
+        let source = result.package().sources(NETWORK);
+        assert_eq!(source.code_coverage, coverage);
+        assert_eq!(source.code_match(), matching);
+        let summary = result.summary();
+        assert_eq!(
+            [
+                summary.inspected,
+                summary.incomplete,
+                summary.skipped,
+                summary.unsupported,
+                summary.nested,
+                summary.absent,
+                summary.empty,
+                summary.unavailable,
+            ],
+            counts
+        );
+        assert_eq!(
+            summary.observed_pairs(),
+            usize::from(matching == CodeMatch::Observed)
+        );
+        if matching == CodeMatch::Observed {
+            assert_eq!(
+                source.code_locations().next().unwrap().lines,
+                Lines {
+                    first: 2,
+                    additional: 1
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn same_name_skills_keep_file_evidence_and_counts_separate() {
+    let mut builder = ReviewBuilder::default();
+    let mut locations = Vec::new();
+    let mut files = BTreeMap::new();
+    for (scope, body, scripts) in [
+        (
+            Scope::User,
+            [DIRECT, EXAMPLE].concat(),
+            vec![
+                script("scripts/one.sh", SCRIPT),
+                script("scripts/two.sh", SCRIPT),
+            ],
+        ),
+        (
+            Scope::Project,
+            EXAMPLE.to_vec(),
+            vec![script("scripts/one.sh", b"printf 'report'\n")],
+        ),
+    ] {
+        let source = SourceId::fixed(scope, SourceKind::Shared);
+        let id = SkillId {
+            source: source.clone(),
+            relative_path: "fixture/SKILL.md".parse().unwrap(),
+        };
+        let skill = builder.inspect_skill(
+            id.clone(),
+            "fixture".into(),
+            Ok(&[HEADER, &body].concat()),
+            RESOURCES,
+        );
+        assert_eq!(skill.name(), "fixture");
+        locations.push(SkillLocation {
+            source,
+            label: "synthetic".into(),
+            status: Ok(()),
+            notices: Vec::new(),
+            skills: vec![skill],
+        });
+        files.insert(id, PackageFiles::Listed(scripts));
+    }
+    let inventory = build_inventory(Vec::new(), ProjectScope::Selected, locations, None);
+    let review = builder.finish(&inventory, Vec::new(), Some(files));
+    assert_eq!(
+        review.capability_counts().next(),
+        Some((
+            NETWORK,
+            CapabilityCounts {
+                skills: 2,
+                instructions: 1,
+                examples: 2,
+            }
+        ))
+    );
+    let packages = review.packages().unwrap();
+    assert_eq!(packages.summary().code_skills().next(), Some((NETWORK, 1)));
+    assert_eq!(packages.summary().inspected, 3);
+    assert_eq!(packages.summary().observed_pairs(), 1);
+    let [user, project] = packages.packages() else {
+        panic!("expected two Skills")
+    };
+    assert_eq!(user.skill().source.scope, Scope::User);
+    assert_eq!(
+        user.sources(NETWORK)
+            .code_locations()
+            .map(|location| location.path)
+            .collect::<Vec<_>>(),
+        ["scripts/one.sh", "scripts/two.sh"]
+    );
+    assert_eq!(project.skill().source.scope, Scope::Project);
+    assert_eq!(
+        project.sources(NETWORK).text,
+        TextEvidence::ExampleOnly(line(6))
+    );
+    assert_eq!(project.sources(NETWORK).code_match(), CodeMatch::Absent);
+
+    let user_sources = user.sources(NETWORK);
+    let user_artifact = user_sources
+        .code_observations()
+        .next()
+        .unwrap()
+        .artifact
+        .unwrap();
+    let project_artifact = project.script_entries().next().unwrap().artifact().unwrap();
+    assert_eq!(
+        user_artifact.relative_path(),
+        project_artifact.relative_path()
+    );
+    assert_eq!(user_artifact.skill(), user.skill());
+    assert_eq!(project_artifact.skill(), project.skill());
+    assert_ne!(user_artifact, project_artifact);
+}
+
+#[test]
+fn line_changes_preserve_artifact_identity_and_path_changes_replace_it() {
+    let run = |path, data| selected(HEADER, PackageFiles::Listed(vec![script(path, data)]));
+    let original = run("scripts/format.sh", SCRIPT);
+    let shifted_script = [b"# added\n", SCRIPT].concat();
+    let shifted = run("scripts/format.sh", &shifted_script);
+    let moved = run("scripts/verify.sh", SCRIPT);
+    let observations = [&original, &shifted, &moved].map(|inspection| {
+        inspection
+            .package()
+            .sources(NETWORK)
+            .code_observations()
+            .next()
+            .unwrap()
+    });
+    let [original_code, shifted_code, moved_code] = observations;
+    let artifact = original_code.artifact.unwrap();
+
+    assert_eq!(artifact, shifted_code.artifact.unwrap());
+    assert_ne!(artifact, moved_code.artifact.unwrap());
+    assert_ne!(original_code.lines.first, shifted_code.lines.first);
+    assert_eq!(artifact.into_owned().as_borrowed(), artifact);
+    assert_eq!(original_code.capability, NETWORK);
+    assert_eq!(
+        original
+            .package()
+            .script_entries()
+            .next()
+            .unwrap()
+            .artifact(),
+        Some(artifact)
+    );
+    assert_eq!(original.package().manifest_id().relative_path(), "SKILL.md");
+}
+
+#[test]
+fn artifact_keys_require_an_unambiguous_relative_file_entry() {
+    let inspection = selected(
+        HEADER,
+        PackageFiles::Listed(vec![
+            Script::unavailable_name(),
+            Script {
+                path: UNAVAILABLE_SCRIPT_LABEL.into(),
+                outcome: ScriptOutcome::Unsupported,
+            },
+            Script {
+                path: "scripts/nested".into(),
+                outcome: ScriptOutcome::Nested,
+            },
+            script("scripts/control\n.sh", SCRIPT),
+        ]),
+    );
+    let package = inspection.package();
+    let skill = &package.skill();
+    for label in [
+        "/tmp/script.sh",
+        "scripts/",
+        "scripts/.",
+        "scripts/..",
+        "scripts/../script.sh",
+        "scripts/nested/script.sh",
+        "scripts/C:script.sh",
+        "scripts/back\\slash.sh",
+        "scripts/null\0.sh",
+    ] {
+        assert_eq!(ArtifactIdRef::script(skill, label), None);
+    }
+
+    let [unnamed, literal, nested, named] = package
+        .script_entries()
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    assert_eq!(unnamed.artifact(), None);
+    assert_eq!(unnamed.script().relative_path(), None);
+    assert_eq!(unnamed.script().display_label(), UNAVAILABLE_SCRIPT_LABEL);
+    assert_eq!(
+        literal.artifact().unwrap().relative_path(),
+        UNAVAILABLE_SCRIPT_LABEL
+    );
+    assert_eq!(nested.artifact(), None);
+    assert_eq!(
+        named.artifact().unwrap().relative_path(),
+        "scripts/control\n.sh"
+    );
+
+    let shared = SkillId {
+        source: SourceId::fixed(Scope::Project, SourceKind::Shared),
+        relative_path: "fixture/SKILL.md".parse().unwrap(),
+    };
+    let other_source = SkillId {
+        source: SourceId::fixed(shared.source.scope, SourceKind::Cursor),
+        relative_path: shared.relative_path.clone(),
+    };
+    let other_install = SkillId {
+        source: shared.source.clone(),
+        relative_path: "moved/SKILL.md".parse().unwrap(),
+    };
+    let original = ArtifactIdRef::script(&shared, "scripts/format.sh").unwrap();
+    assert_ne!(
+        original,
+        ArtifactIdRef::script(&other_source, "scripts/format.sh").unwrap()
+    );
+    assert_ne!(
+        original,
+        ArtifactIdRef::script(&other_install, "scripts/format.sh").unwrap()
+    );
+}
+
+#[test]
+fn empty_scope_and_selected_metadata_are_reported_separately() {
+    let inventory = build_inventory(Vec::new(), ProjectScope::Selected, Vec::new(), None);
+    let ordinary = ReviewBuilder::default().finish(&inventory, Vec::new(), None);
+    let requested = ReviewBuilder::default().finish(&inventory, Vec::new(), Some(BTreeMap::new()));
+    assert!(ordinary.packages().is_none());
+    assert!(ordinary.manifest_capabilities_enabled());
+    assert!(requested.packages().unwrap().packages().is_empty());
+    assert_eq!(requested.body_coverage(), BodyCoverage::Empty);
+    assert_eq!(requested.coverage(), Coverage::Complete);
+
+    let warning = selected(b"Format the report.", PackageFiles::Absent);
+    assert!(
+        warning
+            .metadata()
+            .contains(&MetadataIssue::MissingFrontmatter)
+    );
+    assert_eq!(warning.review().body_coverage(), BodyCoverage::Reviewed);
+    assert_eq!(warning.review().coverage(), Coverage::Complete);
+}

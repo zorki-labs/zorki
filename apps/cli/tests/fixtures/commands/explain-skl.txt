@@ -1,0 +1,14 @@
+SKL-001 · Credential access instruction
+  Type        Security finding
+  Ruleset     skills-v3
+  Priority    HIGH
+  Confidence  medium
+
+  Basis
+    Instruction suggests reading a credential or token.
+
+  What to review
+    Check whether the task needs the credential and who authorized access.
+
+  Limits
+    A referenced credential may be absent, synthetic or inaccessible.

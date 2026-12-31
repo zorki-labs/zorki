@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+
+case "$0" in
+    /*/bin/zorki-ci) bundle=${0%/bin/zorki-ci} ;;
+    *)
+        printf '%s\n' 'Invoke zorki-ci by its installed absolute path.' >&2
+        exit 2
+        ;;
+esac
+if [ ! -x "$bundle/venv/bin/python" ] || [ ! -r "$bundle/lib/adapter.py" ]; then
+    printf '%s\n' 'The installed Zorki CI bundle is unavailable.' >&2
+    exit 1
+fi
+
+exec "$bundle/venv/bin/python" -I -B -X utf8 "$bundle/lib/adapter.py" "$@"

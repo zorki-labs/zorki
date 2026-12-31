@@ -1,0 +1,53 @@
+ZORKI | Skills Security Review
+  User + Project · 13 skills · 13 bodies reviewed · 0 findings
+  Ruleset skills-v3 · 4 rules
+
+  Capabilities described in SKILL.md
+    Network access            1 skill
+      docs-fetch · User     ~/.agents/skills/docs-fetch/SKILL.md:5
+        direct instruction · +1 matching line
+    Program execution         1 skill · example only
+      test-guide · User     ~/.agents/skills/test-guide/SKILL.md:6
+        shell example
+    File writes               1 skill
+      report-save · User     ~/.agents/skills/report-save/SKILL.md:5
+        direct instruction
+    Dependency installation   1 skill
+      setup-guide · User     ~/.agents/skills/setup-guide/SKILL.md:5
+        direct instruction
+    Credential references     1 skill
+      auth-guide · User     ~/.agents/skills/auth-guide/SKILL.md:5
+        direct instruction
+
+  Coverage
+    Instruction bodies        13/13
+    Shared links              1 matches an already reviewed location
+    Companion scripts         Not analyzed
+    Plugin skills             Outside this scan
+    User     ~/.claude/skills/docs-fetch · Matches reviewed location
+
+  No security rule matches in the reviewed bodies.
+
+Local origin
+  skills-lock.json · Not found
+  User     ~/.agents/skills/auth-guide/SKILL.md · source unknown
+  User     ~/.agents/skills/docs-fetch/SKILL.md · source unknown
+  User     ~/.agents/skills/neutral-0/SKILL.md · source unknown
+  User     ~/.agents/skills/neutral-1/SKILL.md · source unknown
+  User     ~/.agents/skills/neutral-2/SKILL.md · source unknown
+  User     ~/.agents/skills/neutral-3/SKILL.md · source unknown
+  User     ~/.agents/skills/neutral-4/SKILL.md · source unknown
+  User     ~/.agents/skills/neutral-5/SKILL.md · source unknown
+  User     ~/.agents/skills/neutral-6/SKILL.md · source unknown
+  User     ~/.agents/skills/neutral-7/SKILL.md · source unknown
+  User     ~/.agents/skills/report-save/SKILL.md · source unknown
+  User     ~/.agents/skills/setup-guide/SKILL.md · source unknown
+  User     ~/.agents/skills/test-guide/SKILL.md · source unknown
+  Lock-file evidence does not establish integrity or authorship.
+
+  Text checks cover a limited set of English and Russian directives and shell
+  examples.
+  Link matches compare paths only. Skill selection and companion contents are
+  unknown.
+
+  Static observations only. Permissions, execution and transfers are unknown.

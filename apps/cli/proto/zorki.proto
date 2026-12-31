@@ -1,0 +1,144 @@
+syntax = "proto3";
+
+package zorki.v1;
+
+service Analysis {
+  rpc Initial(InitialRequest) returns (Review);
+  rpc Analyze(AnalyzeRequest) returns (Review);
+  rpc Demo(DemoRequest) returns (Review);
+}
+
+message InitialRequest {}
+message DemoRequest {}
+
+message AnalyzeRequest {
+  InputFile current = 1;
+  InputFile before = 2;
+  // Empty selects the format from each file's name.
+  string format = 3;
+}
+
+message InputFile {
+  string filename = 1;
+  bytes contents = 2;
+}
+
+message Review {
+  Source current = 1;
+  Source before = 2;
+  bool demo = 3;
+  repeated Server servers = 4;
+  // Declaration changes in zorki-core order. Indexes refer to this Review.
+  repeated Change changes = 5;
+  LocalDiscovery discovery = 6;
+  repeated ConfigurationFormat formats = 7;
+}
+
+message ConfigurationFormat {
+  string id = 1;
+  string assistant = 2;
+}
+
+message LocalDiscovery {
+  repeated LocalSource sources = 1;
+}
+
+message LocalSource {
+  string assistant = 1;
+  string location = 2;
+  string section = 3;
+  SourceStatus status = 4;
+  string diagnostic = 5;
+  Source source = 6;
+  repeated Server servers = 7;
+}
+
+enum SourceStatus {
+  SOURCE_STATUS_UNSPECIFIED = 0;
+  SOURCE_STATUS_AVAILABLE = 1;
+  SOURCE_STATUS_EMPTY_SECTION = 2;
+  SOURCE_STATUS_MISSING_SECTION = 3;
+  SOURCE_STATUS_FILE_NOT_FOUND = 4;
+  SOURCE_STATUS_LOCATION_UNAVAILABLE = 5;
+  SOURCE_STATUS_UNSAFE_PATH = 6;
+  SOURCE_STATUS_READ_ERROR = 7;
+  SOURCE_STATUS_TOO_LARGE = 8;
+  SOURCE_STATUS_INVALID_CONFIGURATION = 9;
+}
+
+message Source {
+  string filename = 1;
+  uint32 server_count = 2;
+  uint32 rule_count = 3;
+  bool has_server_section = 4;
+  bool other_top_level_settings = 5;
+  string assistant = 6;
+  string section = 7;
+  bool supports_tool_rules = 8;
+}
+
+message Server {
+  string name = 1;
+  string setting_key = 2;
+  ServerSide current = 3;
+  ServerSide before = 4;
+  repeated Tool tools = 5;
+}
+
+message ServerSide {
+  optional bool enabled = 1;
+  Transport transport = 2;
+  bool has_allow_list = 3;
+  bool has_deny_list = 4;
+  bool other_server_settings = 5;
+  optional bool default_enabled = 6;
+  // Known source keys that explain the transport category on this side.
+  repeated string transport_keys = 7;
+}
+
+enum Transport {
+  TRANSPORT_UNSPECIFIED = 0;
+  TRANSPORT_STDIO = 1;
+  TRANSPORT_STREAMABLE_HTTP = 2;
+  TRANSPORT_AMBIGUOUS = 3;
+  TRANSPORT_REMOTE = 4;
+  TRANSPORT_SSE = 5;
+  TRANSPORT_WEB_SOCKET = 6;
+}
+
+message Tool {
+  string name = 1;
+  Rule current = 2;
+  Rule before = 3;
+  // Presentation facts derived from the core change and its two snapshots.
+  MembershipDelta allow_delta = 4;
+  MembershipDelta deny_delta = 5;
+}
+
+message Rule {
+  bool listed = 1;
+  bool excluded = 2;
+}
+
+enum MembershipDelta {
+  MEMBERSHIP_DELTA_UNCHANGED = 0;
+  MEMBERSHIP_DELTA_ADDED = 1;
+  MEMBERSHIP_DELTA_REMOVED = 2;
+}
+
+message Change {
+  uint32 server_index = 1;
+  ChangeKind kind = 2;
+  optional uint32 tool_index = 3;
+}
+
+enum ChangeKind {
+  CHANGE_KIND_UNSPECIFIED = 0;
+  CHANGE_KIND_SERVER_ADDED = 1;
+  CHANGE_KIND_SERVER_REMOVED = 2;
+  CHANGE_KIND_SERVER_ENABLED = 3;
+  CHANGE_KIND_SERVER_DISABLED = 4;
+  CHANGE_KIND_TRANSPORT_CHANGED = 5;
+  CHANGE_KIND_ALLOW_LIST_CHANGED = 6;
+  CHANGE_KIND_TOOL_RULE_CHANGED = 7;
+}

@@ -1,0 +1,7 @@
+ZORKI | Local environment
+  User + current project
+  0 assistant configuration files · 13 skills · 0 MCP servers
+
+  zorki list              Show discovered sources and Skills
+  zorki review            Review Skill instructions
+  zorki inspect DIR       Inspect one local Skill before installation

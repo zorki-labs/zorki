@@ -1,0 +1,14 @@
+zorki:inspect:
+  stage: test
+  tags:
+    - zorki-isolated
+  inherit:
+    default: false
+    variables: false
+  dependencies: []
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  allow_failure:
+    exit_codes: 42
+  script:
+    - /opt/zorki/bin/zorki-ci --skill .agents/skills/report-format

@@ -1,0 +1,14 @@
+ZORKI | Inspect
+  report-format · 1 body reviewed · 1 script inspected · 0 security findings
+  Ruleset skills-v3 · Script analyzer packages-v2
+
+  CAP-001  Network access
+    Code          scripts/format.py:2
+    Instructions  No matching direct instruction detected
+    Check whether this Skill needs a network request.
+
+  Coverage: Complete
+    SKILL.md · Body reviewed
+
+  Static observations for manual review. Execution and data transfer remain
+  unknown.

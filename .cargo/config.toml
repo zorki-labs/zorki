@@ -1,0 +1,12 @@
+[alias]
+lint-complexity = [
+    "clippy",
+    "--locked",
+    "--workspace",
+    "--all-targets",
+    "--",
+    "-W",
+    "clippy::too_many_lines",
+    "-W",
+    "clippy::cognitive_complexity",
+]

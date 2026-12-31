@@ -1,0 +1,11 @@
+{
+  "skills": {
+    "lint-basics": {
+      "source": "example-org/skills",
+      "sourceType": "github",
+      "skillPath": "skills/lint-basics/SKILL.md",
+      "commit": "0011223344556677889900112233445566778899"
+    }
+  },
+  "version": 2
+}

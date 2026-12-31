@@ -1,0 +1,34 @@
+See what your AI agents can access.
+
+Usage: zorki [OPTIONS] [COMMAND]
+
+Without a command, show a local environment summary in the CLI build.
+The browser build opens the local report on an interactive terminal.
+
+Local environment
+  list       Show assistant configurations, Skills and MCP declarations
+  review     Review installed Skill instructions and optional scripts
+  snapshot   Save, replace or delete a local environment baseline
+  changes    Compare the current environment with its saved baseline
+
+Selected inputs
+  inspect    Review one downloaded Skill and its supported scripts
+  scan       Analyze a selected assistant configuration
+  diff       Compare two selected assistant configurations
+
+Reference and demo
+  explain    Explain a security rule or capability
+  demo       Show the built-in synthetic comparison
+
+Options
+  --cli                       Use the terminal
+  --allow-redirected-output   Allow local identifiers in redirected output or CI
+  -h, --help                  Print help
+  -V, --version               Print version
+
+Examples
+  zorki review --packages -v
+  zorki inspect ./report-format
+  zorki explain CAP-001
+
+Run 'zorki COMMAND --help' for command options and exit statuses.

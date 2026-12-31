@@ -1,0 +1,17 @@
+CAP-001 · Network access
+  Type        Capability
+  Ruleset     skills-v3
+  Scripts     packages-v2
+
+  Action
+    Access a network resource.
+
+  Evidence
+    Direct instructions, supported curl examples in Markdown, and supported
+    Python and shell operations.
+
+  What to review
+    Check whether this Skill needs a network request.
+
+  Limits
+    A static match cannot confirm a connection, recipient or data transfer.
