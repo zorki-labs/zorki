@@ -179,7 +179,7 @@ already enforced by discovery.
 | Input | Purpose | Allowed result fields | Lifetime and exclusions |
 | --- | --- | --- | --- |
 | Independently read `SKILL.md` | Establish Skill identity, text capabilities and coverage | Existing relative identifiers, category, evidence kind, line and count | Bytes are dropped after the normal manifest projection. Package mode adds no text fields. |
-| Direct `scripts/` directory entries | Select supported inputs and account for skips | Relative labels, coverage states and safe reasons | Opened handles and file identities are transient. Links, special files, nested directories and unsupported extensions yield no content read. |
+| Direct `scripts/` directory entries | Select supported inputs and account for skips | Relative labels, coverage states and safe reasons | Opened handles and file identities are transient. Links, special files, nested directories and unsupported extensions yield no content read. Filenames alone classify possible code without an analyzer. |
 | Supported `.py`, `.sh` and `.bash` bytes | Extract static operation indicators | Capability category, script-relative path, first physical line, bounded count and coverage reason | Bytes, tokens and alias names live only through the individual inspection. No code, URLs, credential names or values, arguments or parser diagnostics enter the projection. |
 | Projected observations | Compare code and reviewed text within the same Skill | Typed evidence and fixed explanations | Results live in memory and terminal output for the invocation. No cache, baseline field, report file or upload is created. |
 
@@ -206,9 +206,22 @@ verbosity does not read the inputs again.
 or with redirected stdout. It opens the path through no-follow directory
 handles and reads `SKILL.md` and eligible direct `scripts/` files relative
 to the selected handle. It can check path components while opening the
-directory. It enumerates only `scripts/`. User and project configuration,
-lock files, plugins, companion content and baseline state are outside this
-command's input scope.
+directory. User and project configuration, lock files, plugins, companion
+content and baseline state are outside this command's input scope.
+
+After the script scan, the command lists the rest of the selected package to
+name possible code. This step reads directory entries and file types only.
+It never opens a file, reads a link target or follows a link.
+
+| Aspect | Handling |
+| --- | --- |
+| Purpose | Show code that `scripts/` analysis does not cover, so that coverage is not reported as complete |
+| Selection | Known code extensions and names without an extension. Conventional settings and prose names such as `.gitignore` and `LICENSE` are ignored. Every link is named because its target is unknown. |
+| Bounds | The entries left from the shared 4,096-entry budget after the script scan, 16 nested directories and 1 MiB of listed paths. To choose names for a directory above the entry budget, the command examines the names and file types of up to 65,536 entries in memory. |
+| Not listed inside | `.git`, `.hg`, `.svn`, `.venv`, `venv` and `node_modules`, in any letter case, are reported as one directory name each. |
+| Disclosure | Escaped package-relative paths in text and debug data. JSON withholds unsafe labels. File and directory names can themselves be sensitive, so treat this list like other local identifiers. |
+| Unfinished listing | An exhausted bound, unreadable directory or unrepresentable name makes coverage partial. Names listed before that point stay in the report. A directory above the entry budget contributes the names that fit. Files, links and unlisted directories that the report would name come first. The selection never depends on filesystem order. A directory with more than 65,536 names contributes none. |
+| Lifetime | Memory and the requested output only. Names outside `scripts/` never enter a baseline. |
 
 The manifest and scripts share the Package Review budgets and regular-file
 checks. Reusing the selected directory handle prevents a later pathname
@@ -224,7 +237,7 @@ command's scope.
 
 The JSON v1 export omits the selected path, Skill name, description,
 fingerprints and unrelated inventory. It projects the relative path from
-an eligible script key. Missing keys, controls and bidi controls produce a null
+an eligible script key and from possible code outside `scripts/`. Missing keys, controls and bidi controls produce a null
 path and a fixed withheld indicator. JSON v1 also withholds the unavailable
 label when a named entry has that spelling. Relative script labels can still
 disclose local identifiers.
@@ -302,6 +315,8 @@ runner with no job secrets. See the [pilot setup](examples/gitlab-ci/README.md).
   analyzer versions and observed CAP IDs by evidence source. Current line
   coordinates are transient. Source contents, debug dumps and parser
   diagnostics have no storage field. Stored identities do not open files.
+- Each Skill in a package baseline records whether possible code under
+  `scripts/` was left unread. The names of those files are not stored.
 - A package script's fingerprint and static evidence come from one bounded
   buffer. Compare size, timestamps and link count of the open file around the
   read. Detected inconsistencies leave coverage gaps and prevent publication.

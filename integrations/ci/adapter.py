@@ -22,7 +22,8 @@ sys.path.insert(0, str(LIBRARY))
 MAX_PACKAGES = 32
 MAX_PATH_BYTES = 4096
 MAX_SELECTION_BYTES = 64 * 1024
-MAX_STDOUT = 8 * 1024 * 1024
+# The largest report that fits the CLI entry and path limits. A CLI test checks it.
+MAX_STDOUT = 24 * 1024 * 1024
 MAX_STDERR = 16 * 1024
 PACKAGE_SECONDS = 10
 JOB_SECONDS = 120
@@ -217,6 +218,7 @@ def validate(raw, status, validator, deadline):
 class Summary:
     selected: int
     complete: int = 0
+    limited: int = 0
     partial: int = 0
     findings: int = 0
     capabilities: int = 0
@@ -224,10 +226,10 @@ class Summary:
     failures: Counter[str] = field(default_factory=Counter)
 
     def record(self, report):
-        if report["coverage"]["status"] == "complete":
-            self.complete += 1
-        else:
-            self.partial += 1
+        status = report["coverage"]["status"]
+        self.complete += status == "complete"
+        self.limited += status == "limited"
+        self.partial += status == "partial"
         self.findings += report["summary"]["findings"]
         self.capabilities += report["summary"]["observed_capabilities"]
         self.gaps += len(report["coverage"]["gaps"])
@@ -238,12 +240,15 @@ class Summary:
             result, status = "Failed", 1
         elif self.partial:
             result, status = "Partial", PARTIAL_EXIT
+        elif self.limited:
+            result, status = "Limited", 0
         else:
             result, status = "Complete", 0
         print("ZORKI | Skill inspection")
         for label, value in [
             ("Selected packages", self.selected),
             ("Complete", self.complete),
+            ("Limited", self.limited),
             ("Partial", self.partial),
             ("Failed", failed),
             ("Security findings", self.findings),

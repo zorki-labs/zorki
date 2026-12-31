@@ -195,7 +195,8 @@ fn inspect_package(directory: &Path, verbose: bool, json: bool) -> ExitCode {
         }
     };
     let status = match inspection.review().coverage() {
-        Coverage::Complete => ExitCode::SUCCESS,
+        // The requested checks finished. The report names the unread code.
+        Coverage::Complete | Coverage::Limited => ExitCode::SUCCESS,
         Coverage::Partial => ExitCode::FAILURE,
     };
     print_report(status, |out| {

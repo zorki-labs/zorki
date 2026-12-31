@@ -325,8 +325,18 @@ fn render_coverage(
 ) -> io::Result<()> {
     if report.coverage() == Coverage::Complete {
         writeln!(out, "\n  Coverage")?;
+    } else if report.coverage() == Coverage::Limited {
+        writeln!(out, "\n  Coverage: {}", package_review::LIMITED)?;
     } else {
         writeln!(out, "\n  Coverage: Partial")?;
+    }
+    if report.packages().is_some() {
+        writeln!(
+            out,
+            "    {:<26}{}",
+            "Package scope",
+            package_review::PACKAGE_SCOPE
+        )?;
     }
     let bodies = match report.body_coverage() {
         BodyCoverage::Empty => "None found".into(),

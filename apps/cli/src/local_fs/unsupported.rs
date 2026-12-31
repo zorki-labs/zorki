@@ -3,7 +3,7 @@ use std::path::Path;
 
 use zorki_core::inventory::InputIssue;
 
-use super::{Identity, Kind, OpenedFile, ReadBudget};
+use super::{Identity, Kind, Listing, OpenedFile, ReadBudget};
 
 pub(crate) struct Directory;
 
@@ -21,6 +21,13 @@ impl Directory {
         Err(InputIssue::Unavailable)
     }
     pub(crate) fn entries(&self, _: &mut ReadBudget) -> Result<Vec<OsString>, InputIssue> {
+        Err(InputIssue::Unavailable)
+    }
+    pub(crate) fn ranked_entries(
+        &self,
+        _: &mut ReadBudget,
+        _: impl Fn(&OsStr) -> bool,
+    ) -> Result<Listing, InputIssue> {
         Err(InputIssue::Unavailable)
     }
     pub(crate) fn identity(&self) -> Result<Identity, InputIssue> {

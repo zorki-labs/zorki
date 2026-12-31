@@ -24,6 +24,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for zorki_core::coverage::BodyCover
 impl core::panic::unwind_safe::UnwindSafe for zorki_core::coverage::BodyCoverage
 pub enum zorki_core::coverage::CodeCoverage
 pub zorki_core::coverage::CodeCoverage::Complete
+pub zorki_core::coverage::CodeCoverage::Limited
 pub zorki_core::coverage::CodeCoverage::NoSupportedScripts
 pub zorki_core::coverage::CodeCoverage::Partial
 impl core::clone::Clone for zorki_core::coverage::CodeCoverage
@@ -46,6 +47,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for zorki_core::coverage::CodeCover
 impl core::panic::unwind_safe::UnwindSafe for zorki_core::coverage::CodeCoverage
 pub enum zorki_core::coverage::Coverage
 pub zorki_core::coverage::Coverage::Complete
+pub zorki_core::coverage::Coverage::Limited
 pub zorki_core::coverage::Coverage::Partial
 impl core::clone::Clone for zorki_core::coverage::Coverage
 pub fn zorki_core::coverage::Coverage::clone(&self) -> Self
@@ -72,6 +74,7 @@ pub zorki_core::coverage::InspectionKind::ManifestBody
 pub zorki_core::coverage::InspectionKind::ManifestCapabilities
 pub zorki_core::coverage::InspectionKind::ManifestMetadata
 pub zorki_core::coverage::InspectionKind::McpConfiguration
+pub zorki_core::coverage::InspectionKind::PackageNames
 pub zorki_core::coverage::InspectionKind::Project
 pub zorki_core::coverage::InspectionKind::Provenance
 pub zorki_core::coverage::InspectionKind::ReferencesDirectory
@@ -133,6 +136,7 @@ impl core::panic::unwind_safe::UnwindSafe for zorki_core::coverage::InspectionOu
 pub enum zorki_core::coverage::InspectionReason
 pub zorki_core::coverage::InspectionReason::BaselineSourceNotChecked
 pub zorki_core::coverage::InspectionReason::Body(zorki_core::coverage::SkipReason)
+pub zorki_core::coverage::InspectionReason::CodeOutsideScripts
 pub zorki_core::coverage::InspectionReason::Configuration
 pub zorki_core::coverage::InspectionReason::Input(zorki_core::inventory::InputIssue)
 pub zorki_core::coverage::InspectionReason::Lock
@@ -145,6 +149,7 @@ pub zorki_core::coverage::InspectionReason::Script(zorki_core::coverage::Problem
 pub zorki_core::coverage::InspectionReason::ScriptScope
 pub zorki_core::coverage::InspectionReason::SkillLink
 pub zorki_core::coverage::InspectionReason::SkillMetadata
+pub zorki_core::coverage::InspectionReason::UnanalyzedCode
 pub zorki_core::coverage::InspectionReason::UnsupportedScript
 impl core::clone::Clone for zorki_core::coverage::InspectionReason
 pub fn zorki_core::coverage::InspectionReason::clone(&self) -> Self
@@ -170,6 +175,7 @@ pub enum zorki_core::coverage::InspectionTarget<'a>
 pub zorki_core::coverage::InspectionTarget::Artifact(zorki_core::inventory::ArtifactIdRef<'a>)
 pub zorki_core::coverage::InspectionTarget::LockFile
 pub zorki_core::coverage::InspectionTarget::McpConfiguration(zorki_core::mcp::Format)
+pub zorki_core::coverage::InspectionTarget::Package(&'a zorki_core::inventory::SkillId)
 pub zorki_core::coverage::InspectionTarget::Project
 pub zorki_core::coverage::InspectionTarget::ScriptDirectory(&'a zorki_core::inventory::SkillId)
 pub zorki_core::coverage::InspectionTarget::Source(&'a zorki_core::inventory::SourceId, core::option::Option<&'a str>)
@@ -769,9 +775,11 @@ impl<'a> core::panic::unwind_safe::UnwindSafe for zorki_core::environment::Packa
 pub struct zorki_core::environment::PackageChanges<'a>
 impl<'a> zorki_core::environment::PackageChanges<'a>
 pub const fn zorki_core::environment::PackageChanges<'a>::code_comparable(&self) -> bool
+pub const fn zorki_core::environment::PackageChanges<'a>::limited(&self) -> bool
 pub const fn zorki_core::environment::PackageChanges<'a>::manifest_comparable(&self) -> bool
 pub const fn zorki_core::environment::PackageChanges<'a>::manifest_versions(&self) -> (&'a str, &'static str)
 pub const fn zorki_core::environment::PackageChanges<'a>::script_versions(&self) -> (&'a str, &'static str)
+pub const fn zorki_core::environment::PackageChanges<'a>::unread_code(&self) -> (bool, bool)
 pub fn zorki_core::environment::PackageChanges<'a>::skills(&self) -> &[zorki_core::environment::PackageChange<'a>]
 impl<'a> core::fmt::Debug for zorki_core::environment::PackageChanges<'a>
 pub fn zorki_core::environment::PackageChanges<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -1290,11 +1298,13 @@ impl core::panic::unwind_safe::UnwindSafe for zorki_core::inventory::Configurati
 pub enum zorki_core::inventory::InputIssue
 pub zorki_core::inventory::InputIssue::AmbiguousIdentity
 pub zorki_core::inventory::InputIssue::ByteLimit
+pub zorki_core::inventory::InputIssue::DepthLimit
 pub zorki_core::inventory::InputIssue::EntryLimit
 pub zorki_core::inventory::InputIssue::FileLimit
 pub zorki_core::inventory::InputIssue::Link
 pub zorki_core::inventory::InputIssue::Missing
 pub zorki_core::inventory::InputIssue::NotChecked
+pub zorki_core::inventory::InputIssue::PathLimit
 pub zorki_core::inventory::InputIssue::Unavailable
 pub zorki_core::inventory::InputIssue::Unreadable
 pub zorki_core::inventory::InputIssue::UnsafeEntry
@@ -2375,6 +2385,28 @@ pub const zorki_core::rules::RULE_COUNT: usize
 pub fn zorki_core::rules::rule(&str) -> core::option::Option<&'static zorki_core::rules::Rule>
 pub fn zorki_core::rules::rule_catalog() -> impl core::iter::traits::exact_size::ExactSizeIterator<Item = &'static zorki_core::rules::Rule>
 pub mod zorki_core::skill_package
+pub enum zorki_core::skill_package::OutsideKind
+pub zorki_core::skill_package::OutsideKind::Directory
+pub zorki_core::skill_package::OutsideKind::File
+pub zorki_core::skill_package::OutsideKind::Link
+impl core::clone::Clone for zorki_core::skill_package::OutsideKind
+pub fn zorki_core::skill_package::OutsideKind::clone(&self) -> Self
+impl core::cmp::Eq for zorki_core::skill_package::OutsideKind
+impl core::cmp::PartialEq for zorki_core::skill_package::OutsideKind
+pub fn zorki_core::skill_package::OutsideKind::eq(&self, &Self) -> bool
+impl core::fmt::Debug for zorki_core::skill_package::OutsideKind
+pub fn zorki_core::skill_package::OutsideKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for zorki_core::skill_package::OutsideKind
+impl core::marker::StructuralPartialEq for zorki_core::skill_package::OutsideKind
+impl core::marker::Forget for zorki_core::skill_package::OutsideKind
+impl core::marker::Freeze for zorki_core::skill_package::OutsideKind
+impl core::marker::Move for zorki_core::skill_package::OutsideKind
+impl core::marker::Send for zorki_core::skill_package::OutsideKind
+impl core::marker::Sync for zorki_core::skill_package::OutsideKind
+impl core::marker::Unpin for zorki_core::skill_package::OutsideKind
+impl core::marker::UnsafeUnpin for zorki_core::skill_package::OutsideKind
+impl core::panic::unwind_safe::RefUnwindSafe for zorki_core::skill_package::OutsideKind
+impl core::panic::unwind_safe::UnwindSafe for zorki_core::skill_package::OutsideKind
 pub enum zorki_core::skill_package::PackageFiles<Entry>
 pub zorki_core::skill_package::PackageFiles::Absent
 pub zorki_core::skill_package::PackageFiles::Listed(alloc::vec::Vec<Entry>)
@@ -2401,9 +2433,12 @@ pub enum zorki_core::skill_package::ScriptOutcome
 pub zorki_core::skill_package::ScriptOutcome::Inspected(zorki_core::evidence::ScriptReview)
 pub zorki_core::skill_package::ScriptOutcome::Nested
 pub zorki_core::skill_package::ScriptOutcome::Skipped(zorki_core::coverage::Problem)
+pub zorki_core::skill_package::ScriptOutcome::UnanalyzedCode
 pub zorki_core::skill_package::ScriptOutcome::Unsupported
 impl zorki_core::skill_package::ScriptOutcome
+pub const fn zorki_core::skill_package::ScriptOutcome::limits_code_coverage(&self) -> bool
 pub const fn zorki_core::skill_package::ScriptOutcome::problem(&self) -> core::option::Option<zorki_core::coverage::Problem>
+pub fn zorki_core::skill_package::ScriptOutcome::without_analyzer(&str) -> Self
 impl core::clone::Clone for zorki_core::skill_package::ScriptOutcome
 pub fn zorki_core::skill_package::ScriptOutcome::clone(&self) -> Self
 impl core::cmp::Eq for zorki_core::skill_package::ScriptOutcome
@@ -2440,6 +2475,53 @@ impl<'a> core::marker::Unpin for zorki_core::skill_package::CapabilitySources<'a
 impl<'a> core::marker::UnsafeUnpin for zorki_core::skill_package::CapabilitySources<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for zorki_core::skill_package::CapabilitySources<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for zorki_core::skill_package::CapabilitySources<'a>
+pub struct zorki_core::skill_package::OutsideCode
+impl zorki_core::skill_package::OutsideCode
+pub fn zorki_core::skill_package::OutsideCode::entries(&self) -> &[zorki_core::skill_package::OutsideEntry]
+pub fn zorki_core::skill_package::OutsideCode::interrupt(&mut self, zorki_core::inventory::InputIssue)
+pub const fn zorki_core::skill_package::OutsideCode::issue(&self) -> core::option::Option<zorki_core::inventory::InputIssue>
+pub fn zorki_core::skill_package::OutsideCode::may_be_code(&str) -> bool
+pub fn zorki_core::skill_package::OutsideCode::observe(&mut self, &str, zorki_core::skill_package::OutsideKind)
+impl core::clone::Clone for zorki_core::skill_package::OutsideCode
+pub fn zorki_core::skill_package::OutsideCode::clone(&self) -> Self
+impl core::cmp::Eq for zorki_core::skill_package::OutsideCode
+impl core::cmp::PartialEq for zorki_core::skill_package::OutsideCode
+pub fn zorki_core::skill_package::OutsideCode::eq(&self, &Self) -> bool
+impl core::default::Default for zorki_core::skill_package::OutsideCode
+pub fn zorki_core::skill_package::OutsideCode::default() -> Self
+impl core::fmt::Debug for zorki_core::skill_package::OutsideCode
+pub fn zorki_core::skill_package::OutsideCode::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for zorki_core::skill_package::OutsideCode
+impl core::marker::Forget for zorki_core::skill_package::OutsideCode
+impl core::marker::Freeze for zorki_core::skill_package::OutsideCode
+impl core::marker::Move for zorki_core::skill_package::OutsideCode
+impl core::marker::Send for zorki_core::skill_package::OutsideCode
+impl core::marker::Sync for zorki_core::skill_package::OutsideCode
+impl core::marker::Unpin for zorki_core::skill_package::OutsideCode
+impl core::marker::UnsafeUnpin for zorki_core::skill_package::OutsideCode
+impl core::panic::unwind_safe::RefUnwindSafe for zorki_core::skill_package::OutsideCode
+impl core::panic::unwind_safe::UnwindSafe for zorki_core::skill_package::OutsideCode
+pub struct zorki_core::skill_package::OutsideEntry
+impl zorki_core::skill_package::OutsideEntry
+pub const fn zorki_core::skill_package::OutsideEntry::kind(&self) -> zorki_core::skill_package::OutsideKind
+pub fn zorki_core::skill_package::OutsideEntry::relative_path(&self) -> &str
+impl core::clone::Clone for zorki_core::skill_package::OutsideEntry
+pub fn zorki_core::skill_package::OutsideEntry::clone(&self) -> Self
+impl core::cmp::Eq for zorki_core::skill_package::OutsideEntry
+impl core::cmp::PartialEq for zorki_core::skill_package::OutsideEntry
+pub fn zorki_core::skill_package::OutsideEntry::eq(&self, &Self) -> bool
+impl core::fmt::Debug for zorki_core::skill_package::OutsideEntry
+pub fn zorki_core::skill_package::OutsideEntry::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for zorki_core::skill_package::OutsideEntry
+impl core::marker::Forget for zorki_core::skill_package::OutsideEntry
+impl core::marker::Freeze for zorki_core::skill_package::OutsideEntry
+impl core::marker::Move for zorki_core::skill_package::OutsideEntry
+impl core::marker::Send for zorki_core::skill_package::OutsideEntry
+impl core::marker::Sync for zorki_core::skill_package::OutsideEntry
+impl core::marker::Unpin for zorki_core::skill_package::OutsideEntry
+impl core::marker::UnsafeUnpin for zorki_core::skill_package::OutsideEntry
+impl core::panic::unwind_safe::RefUnwindSafe for zorki_core::skill_package::OutsideEntry
+impl core::panic::unwind_safe::UnwindSafe for zorki_core::skill_package::OutsideEntry
 pub struct zorki_core::skill_package::PackageReport
 impl zorki_core::skill_package::PackageReport
 pub const fn zorki_core::skill_package::PackageReport::body_status(&self) -> core::result::Result<(), zorki_core::coverage::SkipReason>
@@ -2449,6 +2531,7 @@ pub const fn zorki_core::skill_package::PackageReport::files(&self) -> &zorki_co
 pub fn zorki_core::skill_package::PackageReport::inspection_records(&self) -> impl core::iter::traits::iterator::Iterator<Item = zorki_core::coverage::InspectionRecord<'_>>
 pub const fn zorki_core::skill_package::PackageReport::manifest_id(&self) -> zorki_core::inventory::ArtifactIdRef<'_>
 pub fn zorki_core::skill_package::PackageReport::observed_capabilities(&self) -> impl core::iter::traits::exact_size::ExactSizeIterator<Item = zorki_core::skill_package::CapabilitySources<'_>>
+pub const fn zorki_core::skill_package::PackageReport::outside(&self) -> core::option::Option<&zorki_core::skill_package::OutsideCode>
 pub fn zorki_core::skill_package::PackageReport::script_entries(&self) -> impl core::iter::traits::exact_size::ExactSizeIterator<Item = zorki_core::skill_package::ScriptEntry<'_>>
 pub const fn zorki_core::skill_package::PackageReport::skill(&self) -> &zorki_core::inventory::SkillId
 pub fn zorki_core::skill_package::PackageReport::sources(&self, zorki_core::evidence::Capability) -> zorki_core::skill_package::CapabilitySources<'_>
@@ -2493,12 +2576,16 @@ pub zorki_core::skill_package::PackageSummary::empty: usize
 pub zorki_core::skill_package::PackageSummary::incomplete: usize
 pub zorki_core::skill_package::PackageSummary::inspected: usize
 pub zorki_core::skill_package::PackageSummary::nested: usize
+pub zorki_core::skill_package::PackageSummary::outside: usize
+pub zorki_core::skill_package::PackageSummary::outside_incomplete: usize
 pub zorki_core::skill_package::PackageSummary::skipped: usize
+pub zorki_core::skill_package::PackageSummary::unanalyzed: usize
 pub zorki_core::skill_package::PackageSummary::unavailable: usize
 pub zorki_core::skill_package::PackageSummary::unsupported: usize
 impl zorki_core::skill_package::PackageSummary
 pub fn zorki_core::skill_package::PackageSummary::code_skills(&self) -> impl core::iter::traits::iterator::Iterator<Item = (zorki_core::evidence::Capability, usize)> + '_
 pub const fn zorki_core::skill_package::PackageSummary::has_complete_scripts(&self) -> bool
+pub const fn zorki_core::skill_package::PackageSummary::is_limited(&self) -> bool
 pub const fn zorki_core::skill_package::PackageSummary::is_partial(&self) -> bool
 pub fn zorki_core::skill_package::PackageSummary::observed_pairs(&self) -> usize
 impl core::cmp::Eq for zorki_core::skill_package::PackageSummary
@@ -2652,7 +2739,7 @@ pub struct zorki_core::skill_review::ReviewBuilder
 impl zorki_core::skill_review::ReviewBuilder
 pub fn zorki_core::skill_review::ReviewBuilder::body_reviewed(&self, &zorki_core::inventory::Skill) -> bool
 pub fn zorki_core::skill_review::ReviewBuilder::finish(self, &zorki_core::inventory::Inventory, alloc::vec::Vec<zorki_core::skill_review::ReviewedLink>, core::option::Option<alloc::collections::btree::map::BTreeMap<zorki_core::inventory::SkillId, zorki_core::skill_package::PackageFiles>>) -> zorki_core::skill_review::ReviewReport
-pub fn zorki_core::skill_review::ReviewBuilder::finish_selected(self, zorki_core::inventory::Skill, zorki_core::skill_package::PackageFiles) -> zorki_core::skill_review::Inspection
+pub fn zorki_core::skill_review::ReviewBuilder::finish_selected(self, zorki_core::inventory::Skill, zorki_core::skill_package::PackageFiles, zorki_core::skill_package::OutsideCode) -> zorki_core::skill_review::Inspection
 pub fn zorki_core::skill_review::ReviewBuilder::inspect_skill(&mut self, zorki_core::inventory::SkillId, alloc::string::String, core::result::Result<&[u8], zorki_core::inventory::InputIssue>, zorki_core::inventory::Resources) -> zorki_core::inventory::Skill
 pub fn zorki_core::skill_review::ReviewBuilder::new(zorki_core::skill_review::AnalysisOptions) -> Self
 impl core::default::Default for zorki_core::skill_review::ReviewBuilder

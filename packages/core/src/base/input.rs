@@ -21,6 +21,10 @@ pub enum InputIssue {
     ByteLimit,
     /// The inventory entry budget was exhausted.
     EntryLimit,
+    /// The listing reached the maximum directory depth.
+    DepthLimit,
+    /// The listed names reached their total size limit.
+    PathLimit,
     /// Metadata could not establish a consistent read of an open file.
     UnstableRead,
     /// Repeated or conflicting input identities prevent a reliable association.
@@ -39,6 +43,8 @@ impl fmt::Display for InputIssue {
             Self::FileLimit => "File exceeds the 1 MiB limit",
             Self::ByteLimit => "Inventory byte limit reached",
             Self::EntryLimit => "Inventory entry limit reached",
+            Self::DepthLimit => "Directory depth limit reached",
+            Self::PathLimit => "Listed path size limit reached",
             Self::UnstableRead => "File read consistency could not be verified",
             Self::AmbiguousIdentity => "Ambiguous input identity",
         })

@@ -98,6 +98,8 @@ fn config_issue(issue: InputIssue) -> LocalError {
         InputIssue::FileLimit | InputIssue::ByteLimit => LocalError::TooLarge,
         InputIssue::Unreadable
         | InputIssue::EntryLimit
+        | InputIssue::DepthLimit
+        | InputIssue::PathLimit
         | InputIssue::UnstableRead
         | InputIssue::AmbiguousIdentity => LocalError::Read,
     }

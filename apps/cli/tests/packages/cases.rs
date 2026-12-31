@@ -137,6 +137,22 @@ fn unknown_manifest_body_is_never_described_as_a_mismatch() {
 }
 
 #[test]
+fn package_review_names_possible_code_without_an_analyzer() {
+    let f = Environment::new("work");
+    f.manifest(WORK, MANIFEST);
+    f.script(WORK, "run.js", b"fetch('SYNTHETIC_URL')\n");
+    let output = report(f.run(&["review", "--packages"]));
+    assert!(output.contains("Coverage: Limited"), "{output}");
+    assert!(
+        output.contains("scripts/run.js · Possible code"),
+        "{output}"
+    );
+    assert!(!output.contains("SYNTHETIC_"));
+    let manifests = report(f.run(&["review"]));
+    assert!(!manifests.contains("Limited"), "{manifests}");
+}
+
+#[test]
 fn package_read_scope_and_redaction_cover_skipped_types_and_nested_entries() {
     let f = Environment::new("work");
     f.manifest(WORK, MANIFEST);

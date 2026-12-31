@@ -9,6 +9,7 @@ mod path;
 pub use artifact::{ArtifactId, ArtifactIdRef, ArtifactKind};
 pub(crate) use fingerprint::Fingerprint;
 pub use fingerprint::Salt;
+pub(crate) use format::may_be_code;
 pub use format::{Format, Language};
 pub use identity::{Scope, SkillId, SourceId, SourceKind};
 pub use input::InputIssue;

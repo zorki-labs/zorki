@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::analysis::{MANIFEST_CAPABILITY_VERSION, SCRIPT_EVIDENCE_VERSION};
 use crate::base::{ArtifactIdRef, Fingerprint, Language, SkillId, bounded};
+use crate::coverage::CodeCoverage;
 use crate::environment::{BaselineError, SkillState};
 use crate::evidence::{Capability, TextEvidence};
 use crate::skill_package::{PackageFiles, ScriptOutcome};
@@ -29,6 +30,8 @@ enum Directory {
 pub(super) struct StoredPackage {
     pub(super) skill: SkillId,
     directory: Directory,
+    /// Possible code was left unread, so an unlisted capability was unknown.
+    pub(super) unread_code: bool,
     #[serde(deserialize_with = "bounded::vector::<_, _, 32>")]
     pub(super) direct: Vec<Box<str>>,
     #[serde(deserialize_with = "bounded::vector::<_, _, 32>")]
@@ -99,6 +102,7 @@ impl PackageProjection {
             skills.push(StoredPackage {
                 skill: package.skill().clone(),
                 directory,
+                unread_code: package.code_coverage() == CodeCoverage::Limited,
                 direct,
                 examples,
                 scripts,
@@ -137,7 +141,8 @@ impl PackageProjection {
                 || !package
                     .scripts
                     .is_sorted_by(|left, right| left.path < right.path)
-                || (matches!(package.directory, Directory::Absent) && !package.scripts.is_empty())
+                || (matches!(package.directory, Directory::Absent)
+                    && (package.unread_code || !package.scripts.is_empty()))
             {
                 return Err(BaselineError::Invalid);
             }

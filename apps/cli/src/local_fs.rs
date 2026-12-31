@@ -136,20 +136,170 @@ fn read_bytes(file: &File, len: u64, budget: &mut ReadBudget) -> Result<Vec<u8>,
     Ok(bytes)
 }
 
+/// Names examined in one directory before a ranked listing gives up.
 #[cfg(any(unix, windows))]
-fn collect_entries(
+const MAX_EXAMINED: usize = 65_536;
+
+/// Names selected from one directory within the entry budget.
+pub(crate) struct Listing {
+    pub(crate) names: Vec<OsString>,
+    /// Why some names are missing. `EntryLimit` leaves no budget.
+    pub(crate) issue: Option<InputIssue>,
+}
+
+#[cfg(any(unix, windows))]
+impl Directory {
+    /// List every name in order, or fail when the directory exceeds the budget.
+    pub(crate) fn entries(&self, budget: &mut ReadBudget) -> Result<Vec<OsString>, InputIssue> {
+        let mut names = Vec::new();
+        for entry in own_entries(self.names()?) {
+            let name = entry?;
+            budget.charge_entries(1)?;
+            names.push(name);
+        }
+        names.sort_unstable();
+        Ok(names)
+    }
+
+    /// List names in order, keeping preferred ones when the budget is too small.
+    pub(crate) fn ranked_entries(
+        &self,
+        budget: &mut ReadBudget,
+        preferred: impl Fn(&OsStr) -> bool,
+    ) -> Result<Listing, InputIssue> {
+        select_entries(self.names()?, budget, preferred, MAX_EXAMINED)
+    }
+}
+
+#[cfg(any(unix, windows))]
+fn own_entries(
+    entries: impl Iterator<Item = Result<OsString, InputIssue>>,
+) -> impl Iterator<Item = Result<OsString, InputIssue>> {
+    entries.filter(|entry| !matches!(entry, Ok(name) if name == "." || name == ".."))
+}
+
+/// The selection depends only on the set of names. Directory order varies
+/// between filesystems, so it must not decide which names fit the budget. A
+/// directory above `examined` contributes no names for the same reason. A failed
+/// read keeps and charges the names it produced.
+#[cfg(any(unix, windows))]
+fn select_entries(
     entries: impl Iterator<Item = Result<OsString, InputIssue>>,
     budget: &mut ReadBudget,
-) -> Result<Vec<OsString>, InputIssue> {
+    preferred: impl Fn(&OsStr) -> bool,
+    examined: usize,
+) -> Result<Listing, InputIssue> {
+    let allowed = budget.entries_left;
+    let limit = if allowed == 0 {
+        0
+    } else {
+        examined.max(allowed)
+    };
     let mut names = Vec::new();
-    for entry in entries {
-        let entry = entry?;
-        if entry == "." || entry == ".." {
-            continue;
+    let mut issue = None;
+    for entry in own_entries(entries) {
+        if names.len() == limit {
+            budget.entries_left = 0;
+            return Ok(Listing {
+                names: Vec::new(),
+                issue: Some(InputIssue::EntryLimit),
+            });
         }
-        budget.charge_entries(1)?;
-        names.push(entry);
+        match entry {
+            Ok(name) => names.push(name),
+            Err(error) => {
+                issue = Some(error);
+                break;
+            }
+        }
     }
+    if names.len() > allowed {
+        issue = Some(InputIssue::EntryLimit);
+        // Classify each name once instead of in every comparison.
+        let mut ranked: Vec<_> = names
+            .into_iter()
+            .map(|name| (!preferred(&name), name))
+            .collect();
+        ranked.sort_unstable();
+        ranked.truncate(allowed);
+        names = ranked.into_iter().map(|(_, name)| name).collect();
+    }
+    budget.entries_left -= names.len();
     names.sort_unstable();
-    Ok(names)
+    Ok(Listing { names, issue })
+}
+
+#[cfg(all(test, any(unix, windows)))]
+mod tests {
+    use super::*;
+
+    fn select(names: &[&str], allowed: usize, examined: usize) -> (Vec<String>, bool, usize) {
+        let mut budget = ReadBudget::new(allowed, 0);
+        let entries = names.iter().map(|name| Ok(OsString::from(name)));
+        let preferred = |name: &OsStr| name.to_str().is_some_and(|name| name.ends_with(".py"));
+        let listing = select_entries(entries, &mut budget, preferred, examined).unwrap();
+        let names = listing
+            .names
+            .into_iter()
+            .map(|name| name.into_string().unwrap())
+            .collect();
+        (names, listing.issue.is_none(), budget.entries_left)
+    }
+
+    #[test]
+    fn a_ranked_listing_does_not_depend_on_directory_order() {
+        let mut names = [".", "..", "c.png", "z.py", "a.png", "b.png", "y.py"];
+        for _ in 0..names.len() {
+            names.rotate_left(1);
+            let all = ["a.png", "b.png", "c.png", "y.py", "z.py"];
+            assert_eq!(
+                select(&names, 6, 6),
+                (all.map(String::from).to_vec(), true, 1)
+            );
+            assert_eq!(
+                select(&names, 5, 5),
+                (all.map(String::from).to_vec(), true, 0)
+            );
+            let partial = ["a.png", "y.py", "z.py"].map(String::from).to_vec();
+            assert_eq!(select(&names, 3, 5), (partial, false, 0));
+            assert_eq!(select(&names, 1, 5), (vec!["y.py".into()], false, 0));
+            assert_eq!(select(&names, 3, 4), (Vec::new(), false, 0));
+            assert_eq!(select(&names, 0, 5), (Vec::new(), false, 0));
+        }
+        assert_eq!(select(&[".", ".."], 0, 5), (Vec::new(), true, 0));
+    }
+
+    #[test]
+    fn a_failed_ranked_listing_keeps_and_charges_the_names_it_read() {
+        for (allowed, read, left) in [(5, 0, 5), (5, 2, 3), (5, 5, 0), (2, 4, 0)] {
+            let mut budget = ReadBudget::new(allowed, 0);
+            let names = (0..read).map(|index| Ok(OsString::from(format!("{index}.py"))));
+            let entries = [Ok(OsString::from("."))]
+                .into_iter()
+                .chain(names)
+                .chain([Err(InputIssue::Unreadable)]);
+            let listing = select_entries(entries, &mut budget, |_| true, 10).unwrap();
+            let expected = if read > allowed {
+                InputIssue::EntryLimit
+            } else {
+                InputIssue::Unreadable
+            };
+            assert_eq!(listing.issue, Some(expected));
+            assert_eq!(listing.names.len(), read.min(allowed));
+            assert_eq!(budget.entries_left, left, "{allowed} allowed, {read} read");
+        }
+    }
+
+    #[test]
+    fn a_ranked_listing_classifies_each_name_once() {
+        let calls = std::cell::Cell::new(0);
+        let entries = (0..100).map(|index| Ok(OsString::from(format!("{index}"))));
+        let preferred = |_: &OsStr| {
+            calls.set(calls.get() + 1);
+            false
+        };
+        let mut budget = ReadBudget::new(10, 0);
+        select_entries(entries, &mut budget, preferred, 100).unwrap();
+        assert_eq!(calls.get(), 100);
+    }
 }

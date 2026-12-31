@@ -4,12 +4,12 @@ use zorki_core::coverage::{BodyCoverage, Coverage};
 use zorki_core::evidence::Evidence;
 use zorki_core::evidence::Lines;
 use zorki_core::inventory::MetadataIssue;
-use zorki_core::skill_package::{ANALYZER, PackageFiles, ScriptOutcome};
+use zorki_core::skill_package::{ANALYZER, OutsideCode, OutsideKind, PackageFiles, ScriptOutcome};
 use zorki_core::skill_review::Inspection;
 
 use super::inventory::{plural, safe_text, wrapped};
 use super::package_review::{
-    capability_check, reference, render_coverage_counts, render_script, render_sources,
+    LIMITED, capability_check, reference, render_coverage_counts, render_script, render_sources,
 };
 use super::review::capability_label;
 
@@ -94,6 +94,7 @@ pub(crate) fn render_inspect(
 
     let coverage = match coverage {
         Coverage::Complete => "Complete",
+        Coverage::Limited => LIMITED,
         Coverage::Partial => "Partial",
     };
     writeln!(out, "\n  Coverage: {coverage}")?;
@@ -130,12 +131,15 @@ pub(crate) fn render_inspect(
         PackageFiles::Skipped(issue) => wrapped(out, "    ", &format!("scripts/ · {issue}"))?,
         _ => {}
     }
+    if let Some(outside) = package.outside() {
+        render_outside(out, outside, verbose)?;
+    }
     if verbose {
         writeln!(out)?;
         wrapped(
             out,
             "  ",
-            "Scope · SKILL.md and direct Python and shell files under scripts/. Other package contents are outside this inspection.",
+            "Scope · SKILL.md and direct Python and shell files under scripts/. Elsewhere in the package, only names of possible code are listed.",
         )?;
     }
     writeln!(out)?;
@@ -144,4 +148,52 @@ pub(crate) fn render_inspect(
         "  ",
         "Static observations for manual review. Execution and data transfer remain unknown.",
     )
+}
+
+/// Names shown before a default report refers to `--verbose`.
+const OUTSIDE_PREVIEW: usize = 20;
+
+fn render_outside(out: &mut impl Write, outside: &OutsideCode, verbose: bool) -> io::Result<()> {
+    let entries = outside.entries();
+    if !entries.is_empty() {
+        writeln!(out, "\n  Possible code outside inspection scope")?;
+        let shown = if verbose {
+            entries.len()
+        } else {
+            entries.len().min(OUTSIDE_PREVIEW)
+        };
+        for entry in &entries[..shown] {
+            let path = safe_text(entry.relative_path());
+            let line = match entry.kind() {
+                OutsideKind::File => path,
+                OutsideKind::Link => format!("{path} · Link not followed"),
+                OutsideKind::Directory => format!("{path}/ · Directory not listed"),
+            };
+            wrapped(out, "    ", &line)?;
+        }
+        let hidden = entries.len() - shown;
+        if hidden != 0 {
+            writeln!(out, "    {hidden} more. Use --verbose to list them.")?;
+        }
+        let count = entries.len();
+        let noun = if entries
+            .iter()
+            .all(|entry| entry.kind() == OutsideKind::File)
+        {
+            plural(count, "file", "files")
+        } else {
+            plural(count, "entry", "entries")
+        };
+        writeln!(out, "\n  {count} {noun} identified by name only.")?;
+        writeln!(out, "  File contents were not read.")?;
+    }
+    if let Some(issue) = outside.issue() {
+        writeln!(out)?;
+        wrapped(
+            out,
+            "  ",
+            &format!("Files outside scripts/ were not fully listed · {issue}"),
+        )?;
+    }
+    Ok(())
 }

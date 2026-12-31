@@ -10,7 +10,8 @@ use zorki_core::inventory::{
     SkillLocation, SourceId, SourceKind, build_inventory,
 };
 use zorki_core::skill_package::{
-    PackageFiles, Script, ScriptOutcome, UNAVAILABLE_SCRIPT_LABEL, inspect,
+    OutsideCode, OutsideKind, PackageFiles, Script, ScriptOutcome, UNAVAILABLE_SCRIPT_LABEL,
+    inspect,
 };
 use zorki_core::skill_review::{
     AnalysisOptions, CapabilityCounts, CapabilityMode, Inspection, ReviewBuilder,
@@ -36,6 +37,15 @@ fn selected_with_options(
     manifest: &[u8],
     files: PackageFiles,
 ) -> Inspection {
+    inspected(options, manifest, files, OutsideCode::default())
+}
+
+fn inspected(
+    options: AnalysisOptions,
+    manifest: &[u8],
+    files: PackageFiles,
+    outside: OutsideCode,
+) -> Inspection {
     let mut review = ReviewBuilder::new(options);
     let skill = review.inspect_skill(
         SkillId {
@@ -46,7 +56,7 @@ fn selected_with_options(
         Ok(manifest),
         RESOURCES,
     );
-    review.finish_selected(skill, files)
+    review.finish_selected(skill, files, outside)
 }
 
 fn script(path: &str, data: &[u8]) -> Script {
@@ -166,48 +176,87 @@ fn text_comparison_preserves_all_states_and_physical_lines() {
 
 #[test]
 fn script_scope_and_code_availability_are_independent() {
-    let unsupported = || {
-        PackageFiles::Listed(vec![
-            Script {
-                path: "scripts/notes.txt".into(),
-                outcome: ScriptOutcome::Unsupported,
-            },
-            Script {
-                path: "scripts/nested".into(),
-                outcome: ScriptOutcome::Nested,
-            },
-        ])
+    let unread = |name: &str| Script {
+        path: format!("scripts/{name}"),
+        outcome: ScriptOutcome::without_analyzer(name),
     };
+    let nested = || Script {
+        path: "scripts/nested".into(),
+        outcome: ScriptOutcome::Nested,
+    };
+    let neutral = || script("scripts/neutral.sh", b"printf 'report'\n");
     for (files, coverage, matching, counts) in [
         (
             PackageFiles::Absent,
             CodeCoverage::NoSupportedScripts,
             CodeMatch::NoSupportedScripts,
-            [0, 0, 0, 0, 0, 1, 0, 0],
+            [0, 0, 0, 0, 0, 0, 1, 0, 0],
         ),
         (
             PackageFiles::Listed(vec![]),
             CodeCoverage::NoSupportedScripts,
             CodeMatch::NoSupportedScripts,
-            [0, 0, 0, 0, 0, 0, 1, 0],
+            [0, 0, 0, 0, 0, 0, 0, 1, 0],
         ),
         (
-            unsupported(),
+            PackageFiles::Listed(vec![unread("notes.txt")]),
             CodeCoverage::NoSupportedScripts,
             CodeMatch::NoSupportedScripts,
-            [0, 0, 0, 1, 1, 0, 0, 0],
+            [0, 0, 0, 1, 0, 0, 0, 0, 0],
+        ),
+        (
+            PackageFiles::Listed(vec![unread("notes.txt"), neutral()]),
+            CodeCoverage::Complete,
+            CodeMatch::Absent,
+            [1, 0, 0, 1, 0, 0, 0, 0, 0],
+        ),
+        (
+            PackageFiles::Listed(vec![nested()]),
+            CodeCoverage::Limited,
+            CodeMatch::Unknown,
+            [0, 0, 0, 0, 0, 1, 0, 0, 0],
+        ),
+        (
+            PackageFiles::Listed(vec![unread("run.js")]),
+            CodeCoverage::Limited,
+            CodeMatch::Unknown,
+            [0, 0, 0, 0, 1, 0, 0, 0, 0],
+        ),
+        (
+            PackageFiles::Listed(vec![neutral(), unread("run.js")]),
+            CodeCoverage::Limited,
+            CodeMatch::Unknown,
+            [1, 0, 0, 0, 1, 0, 0, 0, 0],
+        ),
+        (
+            PackageFiles::Listed(vec![script("scripts/network.sh", SCRIPT), unread("run.js")]),
+            CodeCoverage::Limited,
+            CodeMatch::Observed,
+            [1, 0, 0, 0, 1, 0, 0, 0, 0],
+        ),
+        (
+            PackageFiles::Listed(vec![
+                unread("run.js"),
+                Script {
+                    path: "scripts/lost.sh".into(),
+                    outcome: ScriptOutcome::Skipped(Problem::Input(InputIssue::Unreadable)),
+                },
+            ]),
+            CodeCoverage::Partial,
+            CodeMatch::Unknown,
+            [0, 0, 1, 0, 1, 0, 0, 0, 0],
         ),
         (
             PackageFiles::ManifestUnavailable,
             CodeCoverage::Partial,
             CodeMatch::Unknown,
-            [0, 0, 0, 0, 0, 0, 0, 1],
+            [0, 0, 0, 0, 0, 0, 0, 0, 1],
         ),
         (
             PackageFiles::Skipped(InputIssue::Unreadable),
             CodeCoverage::Partial,
             CodeMatch::Unknown,
-            [0, 0, 0, 0, 0, 0, 0, 1],
+            [0, 0, 0, 0, 0, 0, 0, 0, 1],
         ),
         (
             PackageFiles::Listed(vec![Script {
@@ -216,13 +265,13 @@ fn script_scope_and_code_availability_are_independent() {
             }]),
             CodeCoverage::Partial,
             CodeMatch::Unknown,
-            [0, 0, 1, 0, 0, 0, 0, 0],
+            [0, 0, 1, 0, 0, 0, 0, 0, 0],
         ),
         (
             PackageFiles::Listed(vec![script("scripts/neutral.sh", b"printf 'report'\n")]),
             CodeCoverage::Complete,
             CodeMatch::Absent,
-            [1, 0, 0, 0, 0, 0, 0, 0],
+            [1, 0, 0, 0, 0, 0, 0, 0, 0],
         ),
         (
             PackageFiles::Listed(vec![script(
@@ -231,13 +280,21 @@ fn script_scope_and_code_availability_are_independent() {
             )]),
             CodeCoverage::Partial,
             CodeMatch::Observed,
-            [1, 1, 0, 0, 0, 0, 0, 0],
+            [1, 1, 0, 0, 0, 0, 0, 0, 0],
         ),
     ] {
         let result = selected(HEADER, files);
         let source = result.package().sources(NETWORK);
         assert_eq!(source.code_coverage, coverage);
         assert_eq!(source.code_match(), matching);
+        assert_eq!(
+            result.review().coverage(),
+            match coverage {
+                CodeCoverage::Limited => Coverage::Limited,
+                CodeCoverage::Partial => Coverage::Partial,
+                CodeCoverage::Complete | CodeCoverage::NoSupportedScripts => Coverage::Complete,
+            }
+        );
         let summary = result.summary();
         assert_eq!(
             [
@@ -245,6 +302,7 @@ fn script_scope_and_code_availability_are_independent() {
                 summary.incomplete,
                 summary.skipped,
                 summary.unsupported,
+                summary.unanalyzed,
                 summary.nested,
                 summary.absent,
                 summary.empty,
@@ -265,6 +323,42 @@ fn script_scope_and_code_availability_are_independent() {
                 }
             );
         }
+    }
+}
+
+#[test]
+fn unread_entries_are_possible_code_unless_the_name_identifies_a_resource() {
+    for name in [
+        "run.js",
+        "run.TS",
+        "run.PY",
+        "run.rb",
+        "tool.exe",
+        "notebook.ipynb",
+        ".hidden.js",
+        "run",
+        "archive.tar.js",
+    ] {
+        assert_eq!(
+            ScriptOutcome::without_analyzer(name),
+            ScriptOutcome::UnanalyzedCode,
+            "{name}"
+        );
+    }
+    for name in [
+        "notes.txt",
+        "README.md",
+        "logo.svg",
+        "data.json",
+        "schema.xsd",
+        ".gitignore",
+        "requirements.txt",
+    ] {
+        assert_eq!(
+            ScriptOutcome::without_analyzer(name),
+            ScriptOutcome::Unsupported,
+            "{name}"
+        );
     }
 }
 
@@ -489,4 +583,137 @@ fn empty_scope_and_selected_metadata_are_reported_separately() {
     );
     assert_eq!(warning.review().body_coverage(), BodyCoverage::Reviewed);
     assert_eq!(warning.review().coverage(), Coverage::Complete);
+}
+
+#[test]
+fn names_outside_scripts_limit_code_coverage_and_keep_absence_unknown() {
+    let complete = || PackageFiles::Listed(vec![script("scripts/quiet.sh", b"printf ok\n")]);
+    for (files, names, issue, code, coverage) in [
+        (
+            complete(),
+            &["assets/logo.png", "references/guide.md", "LICENSE"][..],
+            None,
+            CodeCoverage::Complete,
+            Coverage::Complete,
+        ),
+        (
+            complete(),
+            &["src/index.ts", "run.py"],
+            None,
+            CodeCoverage::Limited,
+            Coverage::Limited,
+        ),
+        (
+            PackageFiles::Absent,
+            &["hooks/install.sh"],
+            None,
+            CodeCoverage::Limited,
+            Coverage::Limited,
+        ),
+        (
+            complete(),
+            &["run.py"],
+            Some(InputIssue::EntryLimit),
+            CodeCoverage::Partial,
+            Coverage::Partial,
+        ),
+        (
+            PackageFiles::Skipped(InputIssue::Link),
+            &["run.py"],
+            None,
+            CodeCoverage::Partial,
+            Coverage::Partial,
+        ),
+    ] {
+        let mut outside = OutsideCode::default();
+        for name in names {
+            outside.observe(name, OutsideKind::File);
+        }
+        if let Some(issue) = issue {
+            outside.interrupt(issue);
+        }
+        let inspection = inspected(AnalysisOptions::default(), DIRECT, files, outside);
+        let package = inspection.package();
+        assert_eq!(package.code_coverage(), code, "{names:?}");
+        assert_eq!(inspection.review().coverage(), coverage, "{names:?}");
+        let expected = if code == CodeCoverage::Complete {
+            CodeMatch::Absent
+        } else {
+            CodeMatch::Unknown
+        };
+        assert_eq!(package.sources(NETWORK).code_match(), expected, "{names:?}");
+    }
+}
+
+#[test]
+fn outside_names_are_ordered_and_exclude_other_checks() {
+    let mut outside = OutsideCode::default();
+    for (path, kind) in [
+        ("src/index.ts", OutsideKind::File),
+        ("docs", OutsideKind::Link),
+        ("run.py", OutsideKind::File),
+        ("run.py", OutsideKind::File),
+        ("node_modules", OutsideKind::Directory),
+        ("SKILL.md", OutsideKind::Link),
+        ("scripts", OutsideKind::Link),
+        ("scripts/run.js", OutsideKind::File),
+        ("notes.txt", OutsideKind::File),
+    ] {
+        outside.observe(path, kind);
+    }
+    assert_eq!(outside.issue(), None);
+    let inspection = inspected(
+        AnalysisOptions::default(),
+        DIRECT,
+        PackageFiles::Absent,
+        outside,
+    );
+    let entries: Vec<_> = inspection
+        .package()
+        .outside()
+        .unwrap()
+        .entries()
+        .iter()
+        .map(|entry| (entry.relative_path(), entry.kind()))
+        .collect();
+    assert_eq!(
+        entries,
+        [
+            ("docs", OutsideKind::Link),
+            ("node_modules", OutsideKind::Directory),
+            ("run.py", OutsideKind::File),
+            ("src/index.ts", OutsideKind::File),
+        ]
+    );
+    assert_eq!(inspection.summary().outside, 4);
+
+    let mut invalid = OutsideCode::default();
+    invalid.observe("../PRIVATE_PATH.py", OutsideKind::File);
+    assert!(invalid.entries().is_empty());
+    assert_eq!(invalid.issue(), Some(InputIssue::UnsafeEntry));
+}
+
+#[test]
+fn listed_paths_stay_within_their_total_size_limit() {
+    const LIMIT: usize = 1024 * 1024;
+    let total = |outside: &OutsideCode| -> usize {
+        let entries = outside.entries().iter();
+        entries.map(|entry| entry.relative_path().len()).sum()
+    };
+    let listing = |count: usize, length: usize| {
+        let mut outside = OutsideCode::default();
+        for index in 0..count {
+            let name = format!("{index:04}{}.py", "a".repeat(length - 7));
+            outside.observe(&name, OutsideKind::File);
+        }
+        outside
+    };
+    let mut long = listing(4096, 2200);
+    // A shorter name cannot reopen a listing that reached the limit.
+    long.observe("z.py", OutsideKind::File);
+    assert_eq!(long.entries().len(), LIMIT / 2200);
+    assert_eq!(long.issue(), Some(InputIssue::PathLimit));
+
+    let exact = listing(1024, 1024);
+    assert_eq!((total(&exact), exact.issue()), (LIMIT, None));
 }

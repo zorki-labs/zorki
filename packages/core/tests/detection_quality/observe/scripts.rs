@@ -105,7 +105,7 @@ fn inspect_script(path: &str, data: &ScriptData) -> ScriptOutcome {
     } else if path.ends_with(".sh") || path.ends_with(".bash") {
         Language::Shell
     } else {
-        return ScriptOutcome::Unsupported;
+        return ScriptOutcome::without_analyzer(path);
     };
     let oversized;
     let repeated;
@@ -143,7 +143,9 @@ fn script_state(value: &ScriptOutcome) -> State {
             Problem::Binary => State::Binary,
             _ => State::OtherGap,
         },
-        ScriptOutcome::Unsupported | ScriptOutcome::Nested => State::Unsupported,
+        ScriptOutcome::Unsupported | ScriptOutcome::UnanalyzedCode | ScriptOutcome::Nested => {
+            State::Unsupported
+        }
     }
 }
 

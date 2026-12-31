@@ -48,7 +48,9 @@ impl<'a> From<&'a Inspection> for Report<'a> {
                 scripts_incomplete: summary.incomplete,
                 scripts_skipped: summary.skipped,
                 unsupported_entries: summary.unsupported,
+                unanalyzed_code: summary.unanalyzed,
                 nested_directories: summary.nested,
+                code_outside_scripts: summary.outside,
                 absent_directories: summary.absent,
                 empty_directories: summary.empty,
                 unavailable_inputs: summary.unavailable,
@@ -75,7 +77,9 @@ struct Summary {
     scripts_incomplete: usize,
     scripts_skipped: usize,
     unsupported_entries: usize,
+    unanalyzed_code: usize,
     nested_directories: usize,
+    code_outside_scripts: usize,
     absent_directories: usize,
     empty_directories: usize,
     unavailable_inputs: usize,
@@ -84,19 +88,26 @@ struct Summary {
 }
 
 #[derive(Debug, Serialize)]
-struct ScriptPath<'a> {
+struct SafePath<'a> {
     path: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     path_withheld: Option<bool>,
 }
 
-impl<'a> ScriptPath<'a> {
-    fn new(artifact: Option<ArtifactIdRef<'a>>) -> Self {
-        let path = artifact.map(ArtifactIdRef::relative_path).filter(|path| {
-            *path != UNAVAILABLE_SCRIPT_LABEL
-                && !path
-                    .chars()
-                    .any(|ch| ch.is_control() || crate::evidence::is_bidi_control(ch))
+impl<'a> SafePath<'a> {
+    fn script(artifact: Option<ArtifactIdRef<'a>>) -> Self {
+        Self::new(
+            artifact
+                .map(ArtifactIdRef::relative_path)
+                .filter(|path| *path != UNAVAILABLE_SCRIPT_LABEL),
+        )
+    }
+
+    fn new(path: Option<&'a str>) -> Self {
+        let path = path.filter(|path| {
+            !path
+                .chars()
+                .any(|ch| ch.is_control() || crate::evidence::is_bidi_control(ch))
         });
         Self {
             path,

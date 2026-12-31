@@ -5,6 +5,7 @@ use std::path::Path;
 use zorki_core::inventory::{InputIssue, Resources, SkillId};
 use zorki_core::skill_review::{Inspection, ReviewBuilder};
 
+use super::outside;
 use super::packages::ScriptScanner;
 use super::shared::{MAX_ENTRIES, MAX_TOTAL_BYTES};
 use crate::local_fs::{Directory, ReadBudget};
@@ -52,7 +53,8 @@ pub(crate) fn inspect(path: &Path) -> Result<Inspection, InspectError> {
     drop(bytes);
     // Keep using the selected handle after reading the manifest.
     let files = ScriptScanner::default().inspect(&directory, &mut budget);
-    Ok(builder.finish_selected(skill, files))
+    let outside = outside::collect(&directory, &mut budget);
+    Ok(builder.finish_selected(skill, files, outside))
 }
 
 #[cfg(all(test, any(unix, windows)))]

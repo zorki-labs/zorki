@@ -92,6 +92,11 @@
       "type": "string",
       "pattern": "^scripts/(?!\\.{1,2}(?![\\s\\S]))(?!\\(unavailable name\\)(?![\\s\\S]))[^/\\\\:\\u0000-\\u001F\\u007F-\\u009F\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]+(?![\\s\\S])"
     },
+    "packagePath": {
+      "type": "string",
+      "maxLength": 4096,
+      "pattern": "^(?!scripts(?:/|(?![\\s\\S])))(?!SKILL\\.md(?![\\s\\S]))(?!\\.{1,2}(?:/|(?![\\s\\S])))[^/\\\\:\\u0000-\\u001F\\u007F-\\u009F\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]+(?:/(?!\\.{1,2}(?:/|(?![\\s\\S])))[^/\\\\:\\u0000-\\u001F\\u007F-\\u009F\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]+)*(?![\\s\\S])"
+    },
     "withheldPathRule": {
       "if": {
         "properties": {
@@ -219,6 +224,19 @@
         "analyzer_limit"
       ]
     },
+    "packageReason": {
+      "enum": [
+        "not_checked",
+        "missing",
+        "link",
+        "unsafe_entry",
+        "unreadable",
+        "unavailable",
+        "entry_limit",
+        "depth_limit",
+        "path_limit"
+      ]
+    },
     "gap": {
       "oneOf": [
         {
@@ -298,6 +316,111 @@
               "$ref": "#/$defs/withheldPathRule"
             }
           ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "scope": {
+              "const": "script"
+            },
+            "path": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/scriptPath"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "path_withheld": {
+              "const": true
+            },
+            "state": {
+              "const": "out_of_scope"
+            },
+            "reason": {
+              "enum": [
+                "no_analyzer",
+                "nested_directory"
+              ]
+            }
+          },
+          "required": [
+            "scope",
+            "path",
+            "state",
+            "reason"
+          ],
+          "allOf": [
+            {
+              "$ref": "#/$defs/withheldPathRule"
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "scope": {
+              "const": "package"
+            },
+            "path": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/packagePath"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "path_withheld": {
+              "const": true
+            },
+            "state": {
+              "const": "out_of_scope"
+            },
+            "reason": {
+              "enum": [
+                "outside_scripts",
+                "link",
+                "not_listed"
+              ]
+            }
+          },
+          "required": [
+            "scope",
+            "path",
+            "state",
+            "reason"
+          ],
+          "allOf": [
+            {
+              "$ref": "#/$defs/withheldPathRule"
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "scope": {
+              "const": "package"
+            },
+            "state": {
+              "const": "incomplete"
+            },
+            "reason": {
+              "$ref": "#/$defs/packageReason"
+            }
+          },
+          "required": [
+            "scope",
+            "state",
+            "reason"
+          ]
         }
       ]
     },
@@ -308,6 +431,7 @@
         "status": {
           "enum": [
             "complete",
+            "limited",
             "partial"
           ]
         },
@@ -321,6 +445,7 @@
         "code": {
           "enum": [
             "complete",
+            "limited",
             "no_supported_scripts",
             "partial"
           ]
@@ -383,7 +508,13 @@
         "unsupported_entries": {
           "$ref": "#/$defs/count"
         },
+        "unanalyzed_code": {
+          "$ref": "#/$defs/count"
+        },
         "nested_directories": {
+          "$ref": "#/$defs/count"
+        },
+        "code_outside_scripts": {
           "$ref": "#/$defs/count"
         },
         "absent_directories": {
@@ -414,7 +545,9 @@
         "scripts_incomplete",
         "scripts_skipped",
         "unsupported_entries",
+        "unanalyzed_code",
         "nested_directories",
+        "code_outside_scripts",
         "absent_directories",
         "empty_directories",
         "unavailable_inputs",

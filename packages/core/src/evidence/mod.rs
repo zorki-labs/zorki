@@ -280,7 +280,7 @@ pub enum CodeMatch {
     Observed,
     /// Fully inspected scripts supplied no matching observation.
     Absent,
-    /// There were no supported scripts to assess.
+    /// There was no supported script or other possible code to assess.
     NoSupportedScripts,
     /// Missing coverage prevents classifying the absence.
     Unknown,

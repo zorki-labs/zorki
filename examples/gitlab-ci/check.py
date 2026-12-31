@@ -28,6 +28,7 @@ NETWORK = (FIXTURES / "network.txt").read_bytes()
 MAIN_SKILL = ".agents/skills/report-format"
 WITH_SPACE = ".agents/skills/package with spaces"
 PARTIAL = ".agents/skills/partial"
+LIMITED = ".agents/skills/limited"
 UNAVAILABLE = ".agents/skills/unavailable"
 MARKER = "SYNTHETIC_PRIVATE"
 
@@ -70,6 +71,10 @@ def checkout_fixtures(root):
     outside = make_package(root, f"{MARKER}_external", finding, network=True)
     partial = make_package(checkout, PARTIAL, network=True)
     (partial / "scripts/skipped.py").symlink_to(outside / "scripts" / f"{MARKER}_script.py")
+    limited = make_package(checkout, LIMITED, network=True)
+    (limited / "scripts" / f"{MARKER}_unread.js").write_text(f"fetch({MARKER!r})\n")
+    (limited / "src").mkdir()
+    (limited / "src" / f"{MARKER}_module.ts").write_text(f"fetch({MARKER!r})\n")
     (checkout / ".agents/skills/link").symlink_to(outside, target_is_directory=True)
     (checkout / "link ancestor").symlink_to(root, target_is_directory=True)
     return checkout
@@ -134,16 +139,18 @@ def invoke(bundle, checkout, env, args, expected):
     return result
 
 
-def assert_summary(result, selected, complete, partial, failed, findings, capabilities, gaps, status):
+def assert_summary(
+    result, selected, complete, partial, failed, findings, capabilities, gaps, status, *, limited=0,
+):
     assert not result.stderr, result
     lines = result.stdout.splitlines()
     assert lines[0] == "ZORKI | Skill inspection", result
     expected = [
-        ("Selected packages", selected), ("Complete", complete), ("Partial", partial),
-        ("Failed", failed), ("Security findings", findings), ("Capability observations", capabilities),
+        ("Selected packages", selected), ("Complete", complete), ("Limited", limited),
+        ("Partial", partial), ("Failed", failed), ("Security findings", findings), ("Capability observations", capabilities),
         ("Coverage gaps", gaps), ("Result", status),
     ]
-    assert lines[1:9] == [f"  {label:<25}{value}" for label, value in expected], result
+    assert lines[1:10] == [f"  {label:<25}{value}" for label, value in expected], result
     assert "new findings" not in result.stdout, result
 
 
@@ -156,9 +163,14 @@ def check_real_cli(bundle, checkout, env, job_args):
     clean = run(["--skill", ".agents/skills/clean"], 0)
     assert_summary(clean, 1, 1, 0, 0, 0, 0, 0, "Complete")
     root = run(["--skill", ".", "--skill", "."], 0)
-    assert_summary(root, 1, 1, 0, 0, 0, 1, 0, "Complete")
+    # The checkout root also contains the other fixtures as possible code.
+    assert_summary(root, 1, 0, 0, 0, 0, 1, 15, "Limited", limited=1)
     spaced = run(["--skill", WITH_SPACE, "--skill", WITH_SPACE], 0)
     assert_summary(spaced, 1, 1, 0, 0, 0, 1, 0, "Complete")
+    limited = run([*job_args, "--skill", LIMITED], 0)
+    assert_summary(limited, 2, 1, 0, 0, 1, 2, 2, "Limited", limited=1)
+    mixed = run(["--skill", LIMITED, "--skill", PARTIAL], 42)
+    assert_summary(mixed, 2, 0, 1, 0, 0, 2, 3, "Partial", limited=1)
     partial = run([*job_args, "--skill", PARTIAL], 42)
     assert_summary(partial, 2, 1, 1, 0, 1, 2, 1, "Partial")
     failed = run(["--skill", UNAVAILABLE, "--skill", PARTIAL, *job_args], 1)
@@ -170,7 +182,7 @@ def check_real_cli(bundle, checkout, env, job_args):
 
     (bundle / "selections/review.json").write_text(json.dumps([".", MAIN_SKILL, WITH_SPACE, "."]))
     named = run(["--selection", "review"], 0)
-    assert_summary(named, 3, 3, 0, 0, 1, 3, 0, "Complete")
+    assert_summary(named, 3, 2, 0, 0, 1, 3, 15, "Limited", limited=1)
     for args in (
         [],
         ["--skill", ".."],
@@ -194,7 +206,7 @@ def check_real_cli(bundle, checkout, env, job_args):
     oversized = run([arg for i in range(33) for arg in ("--skill", f"skill-{i}")], 2)
     assert not oversized.stdout and "limit of 32 packages" in oversized.stderr
 
-    return {"Complete with findings": complete, "Partial coverage": partial, "Technical failure": failed}
+    return {"Complete with findings": complete, "Limited coverage": limited, "Partial coverage": partial, "Technical failure": failed}
 
 
 def check_failing_cli(bundle, checkout, env):
@@ -255,7 +267,7 @@ def check_failing_cli(bundle, checkout, env):
         assert_summary(result, 1, 0, 0, 1, 0, 0, 0, "Failed")
         assert f"{reason} (1)" in result.stdout, result
 
-    stub.write_text(env_check + "sys.stdout.buffer.write(b'x' * (8 * 1024 * 1024 + 1))\n")
+    stub.write_text(env_check + "sys.stdout.buffer.write(b'x' * (24 * 1024 * 1024 + 1))\n")
     flooded = invoke(bundle, checkout, env, ["--skill", MAIN_SKILL], 1)
     assert "Inspection output limit exceeded (1)" in flooded.stdout, flooded
     stub.write_text(env_check + "time.sleep(60)\n")

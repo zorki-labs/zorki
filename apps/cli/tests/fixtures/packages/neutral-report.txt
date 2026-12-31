@@ -10,6 +10,7 @@ ZORKI | Skill Package Review
   No supported operations recognized in the inspected scripts.
 
   Coverage
+    Package scope             SKILL.md and direct scripts/ entries
     Instruction bodies        1/1
     Plugin skills             Outside this scan
     Scripts inspected         1

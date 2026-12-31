@@ -13,7 +13,7 @@ use std::path::{Component, Path};
 
 use zorki_core::{MAX_INPUT_BYTES, inventory::InputIssue};
 
-use super::{Identity, Kind, OpenedFile, ReadBudget, collect_entries, descend};
+use super::{Identity, Kind, OpenedFile, descend};
 
 pub(crate) struct Directory(Dir);
 
@@ -110,13 +110,14 @@ impl Directory {
         })
     }
 
-    pub(crate) fn entries(&self, budget: &mut ReadBudget) -> Result<Vec<OsString>, InputIssue> {
-        let entries = self
+    pub(super) fn names(
+        &self,
+    ) -> Result<impl Iterator<Item = Result<OsString, InputIssue>>, InputIssue> {
+        Ok(self
             .0
             .entries()
             .map_err(issue)?
-            .map(|entry| entry.map(|entry| entry.file_name()).map_err(issue));
-        collect_entries(entries, budget)
+            .map(|entry| entry.map(|entry| entry.file_name()).map_err(issue)))
     }
 
     pub(crate) fn same_as(&self, other: &Self) -> Result<bool, InputIssue> {

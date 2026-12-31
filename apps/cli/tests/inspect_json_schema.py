@@ -22,6 +22,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(REPO / "integrations/ci"))
+from adapter import MAX_STDOUT
 from inspect_v1 import InvalidReport, load_validator, validate_stdout as validate_inspect
 
 VALIDATOR = load_validator(REPO / "schemas/inspect-v1.schema.json")
@@ -153,6 +154,79 @@ def assert_rejected_coverage_examples(complete, matched, with_example, without_e
     assert not accepted, f"Inconsistent evidence was accepted: {', '.join(accepted)}."
 
 
+def assert_rejected_limited_examples(limited):
+    gap = ("coverage", "gaps", 1)
+    for document in (
+        mutate(limited, ("coverage", "gaps"), []),
+        mutate(limited, (*gap, "reason"), "syntax"),
+        mutate(limited, (*gap, "state"), "skipped"),
+    ):
+        assert not VALIDATOR.is_valid(document)
+    for document, status in (
+        (limited, 1),
+        (mutate(limited, ("coverage", "status"), "partial"), 1),
+        (mutate(limited, ("coverage", "code"), "complete"), 0),
+        (mutate(limited, ("summary", "unanalyzed_code"), 0), 0),
+        (mutate(limited, ("summary", "nested_directories"), 0), 0),
+    ):
+        assert VALIDATOR.is_valid(document)
+        try:
+            validate_stdout((json.dumps(document) + "\n").encode(), status)
+        except InvalidReport:
+            continue
+        raise AssertionError("Inconsistent limited coverage was accepted.")
+
+
+def assert_rejected_paths(limited, outside):
+    unread = next(gap for gap in limited["coverage"]["gaps"] if gap["reason"] == "no_analyzer")
+    location = ("capabilities", 0, "code", "locations", 0, "path")
+    skipped = copy.deepcopy(limited)
+    skipped["coverage"]["gaps"].append(
+        {"scope": "script", "path": "scripts/format.py", "state": "skipped", "reason": "link"}
+    )
+    skipped["coverage"].update(status="partial", code="partial")
+    skipped["summary"]["scripts_skipped"] = 1
+    repeated_gap = copy.deepcopy(limited)
+    repeated_gap["coverage"]["gaps"].append(unread)
+    repeated_gap["summary"]["unanalyzed_code"] += 1
+    repeated_location = copy.deepcopy(limited)
+    repeated_location["capabilities"][0]["code"]["locations"] *= 2
+    repeated_location["summary"]["scripts_inspected"] = 2
+    another_file = copy.deepcopy(limited)
+    another_file["capabilities"].append(copy.deepcopy(limited["capabilities"][0]))
+    another_file["capabilities"][1]["id"] = "CAP-002"
+    another_file["capabilities"][1]["code"]["locations"][0]["path"] = "scripts/other.py"
+    another_file["summary"]["observed_capabilities"] = 2
+    unfinished = copy.deepcopy(outside)
+    unfinished["coverage"]["gaps"].append(
+        {"scope": "package", "state": "incomplete", "reason": "entry_limit"}
+    )
+    for label, document, status in (
+        ("unread script with an observation", mutate(limited, location, unread["path"]), 0),
+        ("skipped script with an observation", skipped, 1),
+        ("repeated unread script", repeated_gap, 0),
+        ("repeated location in one capability", repeated_location, 0),
+        ("more observed files than inspected scripts", another_file, 0),
+        ("wrong count outside scripts",
+         mutate(outside, ("summary", "code_outside_scripts"), 0), 0),
+        ("unfinished listing with limited coverage", unfinished, 0),
+    ):
+        assert VALIDATOR.is_valid(document), label
+        try:
+            validate_stdout((json.dumps(document) + "\n").encode(), status)
+        except InvalidReport:
+            continue
+        raise AssertionError(f"Inconsistent report was accepted: {label}.")
+    unfinished["coverage"].update(status="partial", code="partial")
+    validate_stdout((json.dumps(unfinished) + "\n").encode(), 1)
+    for name in ("scripts/run.py", "scripts", "SKILL.md", "/run.py", "../run.py", "src/../run.py",
+                 "src//run.py", "src/", "src\\run.py", "C:run.py", "src/run\x1b.py",
+                 "src/run\u202e.py", "run.py\n", ".", "src/.."):
+        assert not VALIDATOR.is_valid(mutate(outside, ("coverage", "gaps", 0, "path"), name)), name
+    for name in ("Scripts/run.py", "scripts.py", ".hooks/run", "src/..run.py", "sub/SKILL.md"):
+        assert VALIDATOR.is_valid(mutate(outside, ("coverage", "gaps", 0, "path"), name)), name
+
+
 def check_cli(binary, root, examples_dir):
     for directory in ("home", "codex", "state", "work", "other-home"):
         (root / directory).mkdir()
@@ -220,7 +294,6 @@ def check_cli(binary, root, examples_dir):
     assert with_example["capabilities"][0]["text"]["state"] == "example_only"
 
     excluded = synthetic_package(root, "excluded", scripts={"PRIVATE_NOTES.txt": b"PRIVATE_NOTES"})
-    (excluded / "scripts/PRIVATE_NESTED").mkdir()
     empty_body, _ = report(synthetic_package(root, "empty-body", b""), 0)
     assert empty_body["coverage"]["body"] == "reviewed"
     assert empty_body["summary"]["bodies_reviewed"] == 1
@@ -238,7 +311,72 @@ def check_cli(binary, root, examples_dir):
         assert empty["coverage"]["code"] == "no_supported_scripts"
         assert empty["capabilities"] == empty["findings"] == []
         assert empty["summary"][field] == 1
-    assert empty["summary"]["nested_directories"] == 1
+
+    unread = synthetic_package(root, "unread", MANIFEST + example, scripts={
+        "format.py": NETWORK, "run.js": b"fetch('PRIVATE_URL')\n", "notes.txt": b"PRIVATE_NOTES",
+    })
+    (unread / "scripts/lib").mkdir()
+    (unread / "scripts/lib/PRIVATE_NESTED.py").write_bytes(NETWORK)
+    limited, _ = report(unread, 0)
+    assert limited["coverage"] == {
+        "status": "limited", "body": "reviewed", "code": "limited", "gaps": [
+            {"scope": "script", "path": "scripts/lib", "state": "out_of_scope",
+             "reason": "nested_directory"},
+            {"scope": "script", "path": "scripts/run.js", "state": "out_of_scope",
+             "reason": "no_analyzer"},
+        ],
+    }
+    assert limited["capabilities"][0]["code"]["state"] == "observed"
+    (unread / "scripts/format.py").unlink()
+    unmatched, _ = report(unread, 0)
+    assert unmatched["capabilities"][0]["code"] == {"state": "unknown"}
+    assert_rejected_limited_examples(limited)
+
+    elsewhere = synthetic_package(root, "elsewhere", scripts={"format.py": NETWORK})
+    for name in ("run.py", "src/index.ts", "assets/PRIVATE_LOGO.png", "node_modules/PRIVATE_LIB.js"):
+        (elsewhere / name).parent.mkdir(exist_ok=True)
+        (elsewhere / name).write_bytes(NETWORK + b"# PRIVATE_CONTENT")
+    outside, _ = report(elsewhere, 0)
+    assert outside["coverage"] == {
+        "status": "limited", "body": "reviewed", "code": "limited", "gaps": [
+            {"scope": "package", "path": "node_modules", "state": "out_of_scope",
+             "reason": "not_listed"},
+            {"scope": "package", "path": "run.py", "state": "out_of_scope",
+             "reason": "outside_scripts"},
+            {"scope": "package", "path": "src/index.ts", "state": "out_of_scope",
+             "reason": "outside_scripts"},
+        ],
+    }
+    assert outside["summary"]["code_outside_scripts"] == 3
+    assert outside["capabilities"] == complete["capabilities"]
+    assert_rejected_paths(limited, outside)
+
+    if os.name == "posix":
+        # Long names reach the path budget well before the adapter's output limit.
+        crowded = synthetic_package(root, "crowded")
+        nested = crowded.joinpath(*["n" * 180] * 3)
+        nested.mkdir(parents=True)
+        for index in range(2200):
+            (nested / f"{index:04}{'a' * 150}.ts").touch()
+        unfinished, crowded_bytes = report(crowded, 1)
+        *names, last = unfinished["coverage"]["gaps"]
+        assert last == {"scope": "package", "state": "incomplete", "reason": "path_limit"}
+        listed = [gap["path"] for gap in names]
+        assert listed == sorted(listed)
+        assert 1024 * 1024 - 1024 < sum(map(len, listed)) <= 1024 * 1024
+        assert len(crowded_bytes) < MAX_STDOUT // 2
+
+        # Quotes double in JSON, and each script path repeats for every capability.
+        code = (b"import os, subprocess\nfrom urllib.request import urlopen\n"
+                b"urlopen('https://docs.invalid')\nsubprocess.run(['ls'])\nopen('x', 'w')\n"
+                b"subprocess.run(['pip', 'install', 'x'])\nos.environ['API_TOKEN']\n"
+                b"print('unfinished\n")
+        largest = synthetic_package(root, "largest", scripts={
+            f"{index:04}" + '"' * 248 + ".py": code for index in range(3800)
+        })
+        repeated, repeated_bytes = report(largest, 1)
+        assert len(repeated["capabilities"]) == 5
+        assert 8 * 1024 * 1024 < len(repeated_bytes) < MAX_STDOUT
 
     short = b"curl docs.invalid/PRIVATE_CALL\nprintf 'PRIVATE_PARSER\n"
     partial_package = synthetic_package(root, "syntax", scripts={"short.sh": short})

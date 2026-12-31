@@ -110,7 +110,7 @@ pub(crate) enum Command {
     },
     /// Review one downloaded Skill and its supported scripts.
     #[command(
-        long_about = "Review one local Skill before installation. Reads SKILL.md and supported\nPython and shell files directly under scripts/ in DIR. Use --json for a\nversioned report, or -v for detailed text. Read-only.",
+        long_about = "Review one local Skill before installation. Reads SKILL.md and supported\nPython and shell files directly under scripts/ in DIR. Lists other possible\ncode by name without opening it. Use --json for a versioned report, or -v\nfor detailed text. Read-only.",
         after_help = "Redirected output and CI require --allow-redirected-output before reading,\nincluding with --json. A partial inspection can produce a JSON document.\n\nExit status\n  0  Complete inspection (including findings)\n  1  Unavailable or partial inspection, output failure, or consent required\n  2  Invalid arguments"
     )]
     Inspect {

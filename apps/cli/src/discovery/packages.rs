@@ -108,7 +108,7 @@ fn inspect_scripts<Entry>(
                     Err(issue) => ScriptOutcome::Skipped(Problem::Input(issue)),
                     Ok(Kind::File) => match Language::from_filename(label) {
                         Some(language) => return read(&directory, &name, path, language, budget),
-                        None => ScriptOutcome::Unsupported,
+                        None => ScriptOutcome::without_analyzer(label),
                     },
                 };
                 unverified(Script { path, outcome })

@@ -127,15 +127,13 @@ impl ReviewReport {
 
     /// Completeness across the requested manifest and script inputs.
     pub fn coverage(&self) -> Coverage {
-        if self.gaps.is_empty()
-            && !self
-                .packages
-                .as_ref()
-                .is_some_and(|packages| packages.summary().is_partial())
-        {
-            Coverage::Complete
-        } else {
+        let summary = self.packages.as_ref().map(PackageReview::summary);
+        if !self.gaps.is_empty() || summary.is_some_and(PackageSummary::is_partial) {
             Coverage::Partial
+        } else if summary.is_some_and(PackageSummary::is_limited) {
+            Coverage::Limited
+        } else {
+            Coverage::Complete
         }
     }
 

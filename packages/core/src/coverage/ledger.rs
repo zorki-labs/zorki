@@ -23,6 +23,8 @@ pub enum InspectionKind {
     ScriptDirectory,
     /// Static analysis of a script, with its language when known.
     ScriptAnalysis(Option<Language>),
+    /// Listing the names of possible code outside a package's scripts directory.
+    PackageNames,
     /// Counting scripts without reading their content.
     ScriptCount,
     /// Checking for a references directory.
@@ -48,6 +50,8 @@ pub enum InspectionTarget<'a> {
     Project,
     /// A Skill's scripts directory.
     ScriptDirectory(&'a SkillId),
+    /// A Skill package outside its scripts directory.
+    Package(&'a SkillId),
     /// A direct entry whose name is unavailable or outside the file model.
     UnidentifiedScript(&'a SkillId),
     /// The project lock file.
@@ -91,10 +95,14 @@ pub enum InspectionReason {
     NotRequested,
     /// No local lock file was available for an optional association.
     NoLockFile,
-    /// The script extension was outside the supported languages.
+    /// The file type identified a resource outside the supported languages.
     UnsupportedScript,
+    /// The entry can contain code and has no analyzer.
+    UnanalyzedCode,
     /// The current inspection is limited to direct script entries.
     NestedScriptDirectory,
+    /// Possible code outside scripts was identified by name only.
+    CodeOutsideScripts,
 }
 
 impl InspectionReason {
@@ -143,6 +151,8 @@ impl fmt::Display for InspectionReason {
             Self::NotRequested => out.write_str("Outside the selected inspection scope"),
             Self::NoLockFile => out.write_str("No project lock file"),
             Self::UnsupportedScript => out.write_str("Unsupported script extension"),
+            Self::UnanalyzedCode => out.write_str("Possible code without an analyzer"),
+            Self::CodeOutsideScripts => out.write_str("Possible code outside scripts/"),
             Self::NestedScriptDirectory => out.write_str("Nested script directory"),
         }
     }

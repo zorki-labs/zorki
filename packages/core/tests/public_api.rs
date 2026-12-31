@@ -6,7 +6,7 @@ use zorki_core::inventory::{
     Inventory, LockStatus, Origin, ProjectScope, Resources, Scope, Skill, SkillId, SkillLocation,
     SourceId, SourceKind, build_inventory,
 };
-use zorki_core::skill_package::PackageFiles;
+use zorki_core::skill_package::{OutsideCode, PackageFiles};
 use zorki_core::skill_review::ReviewBuilder;
 
 const MANIFEST: &[u8] =
@@ -75,7 +75,7 @@ fn explicit_inspection_reads_the_selected_skill_result() {
         Ok(MANIFEST),
         RESOURCES,
     );
-    let inspection = review.finish_selected(skill, PackageFiles::Absent);
+    let inspection = review.finish_selected(skill, PackageFiles::Absent, OutsideCode::default());
     assert_eq!(inspection.name(), "example");
     assert!(inspection.metadata().is_empty());
     assert_eq!(inspection.package().skill(), &SkillId::selected_package());

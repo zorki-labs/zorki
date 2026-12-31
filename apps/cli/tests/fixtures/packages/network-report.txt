@@ -15,6 +15,7 @@ ZORKI | Skill Package Review
     Check whether this Skill needs a network request.
 
   Coverage
+    Package scope             SKILL.md and direct scripts/ entries
     Instruction bodies        1/1
     Plugin skills             Outside this scan
     Scripts inspected         1

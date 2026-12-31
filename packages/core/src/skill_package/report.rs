@@ -8,7 +8,7 @@ use crate::evidence::{
     CodeObservation, Lines, TextEvidence,
 };
 
-use super::{PackageFiles, Script, ScriptOutcome};
+use super::{OutsideCode, PackageFiles, Script, ScriptOutcome};
 
 #[derive(Debug, Eq, PartialEq)]
 struct CodeIndex {
@@ -44,7 +44,7 @@ impl<'a> CapabilitySources<'a> {
             match self.code_coverage {
                 CodeCoverage::Complete => CodeMatch::Absent,
                 CodeCoverage::NoSupportedScripts => CodeMatch::NoSupportedScripts,
-                CodeCoverage::Partial => CodeMatch::Unknown,
+                CodeCoverage::Limited | CodeCoverage::Partial => CodeMatch::Unknown,
             }
         } else {
             CodeMatch::Observed
@@ -94,8 +94,10 @@ pub struct PackageSummary {
     pub incomplete: usize,
     /// Scripts skipped before analysis.
     pub skipped: usize,
-    /// Direct entries with unsupported extensions.
+    /// Direct resource files with unsupported extensions.
     pub unsupported: usize,
+    /// Direct files that can contain code and have no analyzer.
+    pub unanalyzed: usize,
     /// Nested directories outside inspection scope.
     pub nested: usize,
     /// Skills with a missing optional scripts directory.
@@ -104,6 +106,10 @@ pub struct PackageSummary {
     pub empty: usize,
     /// Skills whose package inputs could not be enumerated.
     pub unavailable: usize,
+    /// Entries outside scripts that can contain code, identified by name only.
+    pub outside: usize,
+    /// Skills with an incomplete listing of names outside scripts.
+    pub outside_incomplete: usize,
     code_skills: [usize; Capability::ALL.len()],
 }
 
@@ -120,7 +126,15 @@ impl PackageSummary {
 
     /// Whether any script or package input could not be fully inspected.
     pub const fn is_partial(&self) -> bool {
-        self.incomplete != 0 || self.skipped != 0 || self.unavailable != 0
+        self.incomplete != 0
+            || self.skipped != 0
+            || self.unavailable != 0
+            || self.outside_incomplete != 0
+    }
+
+    /// Whether possible code was left outside the inspection scope.
+    pub const fn is_limited(&self) -> bool {
+        self.unanalyzed != 0 || self.nested != 0 || self.outside != 0
     }
 
     /// Whether at least one script was analyzed through to completion.
@@ -182,6 +196,7 @@ pub struct PackageReport {
     body: Result<(), SkipReason>,
     text: Result<(), SkipReason>,
     files: PackageFiles,
+    outside: Option<OutsideCode>,
     coverage: CodeCoverage,
     directory: InspectionOutcome,
     sources: Vec<Sources>,
@@ -215,10 +230,22 @@ impl PackageReport {
         )
     }
 
-    /// The script-directory and per-entry checks for this package.
+    /// Names of possible code outside scripts, or `None` when they were not requested.
+    pub const fn outside(&self) -> Option<&OutsideCode> {
+        self.outside.as_ref()
+    }
+
+    /// The script checks and any requested listing outside scripts.
     pub fn inspection_records(&self) -> impl Iterator<Item = InspectionRecord<'_>> {
         std::iter::once(self.directory_inspection())
             .chain(self.script_entries().map(ScriptEntry::inspection_record))
+            .chain(self.outside.iter().map(|outside| {
+                InspectionRecord::new(
+                    InspectionTarget::Package(&self.skill),
+                    InspectionKind::PackageNames,
+                    outside.inspection_outcome(),
+                )
+            }))
     }
 
     /// The checked directory and script outcomes.
@@ -356,10 +383,27 @@ impl PackageReview {
             body,
             text: text_status,
             files,
+            outside: None,
             coverage,
             directory,
             sources,
         });
+    }
+
+    /// Attach the names outside scripts to the single package of a selected review.
+    pub(crate) fn record_outside(&mut self, mut outside: OutsideCode) {
+        outside.normalize();
+        let Some(package) = self.packages.first_mut() else {
+            return;
+        };
+        self.summary.outside += outside.entries().len();
+        self.summary.outside_incomplete += usize::from(outside.issue().is_some());
+        if outside.issue().is_some() {
+            package.coverage = CodeCoverage::Partial;
+        } else if !outside.entries().is_empty() && package.coverage != CodeCoverage::Partial {
+            package.coverage = CodeCoverage::Limited;
+        }
+        package.outside = Some(outside);
     }
 }
 
@@ -399,10 +443,12 @@ fn collect_code(
     };
     summary.empty += usize::from(entries.is_empty());
     let mut inspected = false;
+    let mut limited = false;
     let mut partial = directory.is_incomplete();
     for (file, script) in entries.iter().enumerate() {
         let outcome = script.outcome.inspection_outcome();
         partial |= outcome.is_incomplete();
+        limited |= script.outcome.limits_code_coverage();
         match &script.outcome {
             ScriptOutcome::Inspected(review) => {
                 inspected = true;
@@ -414,11 +460,14 @@ fn collect_code(
             }
             ScriptOutcome::Skipped(_) => summary.skipped += 1,
             ScriptOutcome::Unsupported => summary.unsupported += 1,
+            ScriptOutcome::UnanalyzedCode => summary.unanalyzed += 1,
             ScriptOutcome::Nested => summary.nested += 1,
         }
     }
     if partial {
         CodeCoverage::Partial
+    } else if limited {
+        CodeCoverage::Limited
     } else if inspected {
         CodeCoverage::Complete
     } else {

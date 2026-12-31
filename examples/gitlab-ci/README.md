@@ -91,6 +91,7 @@ Only run reviewed configuration with the intended privileges.
 ZORKI | Skill inspection
   Selected packages        2
   Complete                 1
+  Limited                  0
   Partial                  1
   Failed                   0
   Security findings        1
@@ -106,7 +107,7 @@ and leaves available results from other packages visible.
 
 | Adapter exit | Result |
 | ---: | --- |
-| 0 | All selected reports are complete. Findings are visible in the summary and the job succeeds. An explicitly empty installed selection prints `No packages selected`. |
+| 0 | All selected reports are complete or limited. `Limited` means that a package contains possible code that was not analyzed, under `scripts/` or elsewhere in the package. Findings are visible in the summary and the job succeeds. An explicitly empty installed selection prints `No packages selected`. |
 | 42 | At least one validated partial result and zero technical failures. GitLab allows this single exit code and displays the warning. |
 | 1 | Technical failure, including missing packages, subprocess errors, exhausted time or invalid reports. The job fails even when some reports were usable. |
 | 2 | Invalid invocation, including missing selection arguments or an invalid path. |
@@ -117,7 +118,8 @@ Select up to 32 distinct packages. The adapter limits each package to 10
 seconds and the inspection loop to 120 seconds. It gives each CLI process an
 explicit environment, reads the original JSON and diagnostics separately
 with byte limits, and validates the [v1 contract](../../schemas/README.md)
-before counting. The job writes aggregate numbers and fixed diagnostics to
+before counting. The 24 MiB limit for JSON covers the largest report the
+CLI can produce within its entry and path limits. The job writes aggregate numbers and fixed diagnostics to
 the GitLab log. Reports stay in memory and the job creates no cache or artifacts.
 
 ## Reproduce locally
@@ -133,7 +135,7 @@ uv run --offline --python 3.13 --script examples/gitlab-ci/check.py \
 
 The check verifies the archive, provisions a temporary bundle with its
 license notices, runs the job command against synthetic packages and
-verifies complete, partial and failed outcomes. It
+verifies complete, limited, partial and failed outcomes. It
 tests paths, environment isolation, raw-stream rejection, timeouts and job
 cancellation during CLI startup and inspection.
 For initial setup, cache PyYAML 6.0.3 and the pinned runtime dependencies

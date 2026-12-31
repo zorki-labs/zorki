@@ -307,6 +307,271 @@ fn inspect_and_review_report_the_same_partial_package_with_command_specific_stat
 }
 
 #[test]
+fn possible_code_without_an_analyzer_limits_coverage_and_keeps_evidence() {
+    let fixture = Fixture::new();
+    fixture.write("SKILL.md", MANIFEST);
+    let script = fixture.write("scripts/run.js", b"fetch('SYNTHETIC_URL')\n");
+    let only = report(fixture.run(&[]));
+    assert!(only.contains("Coverage: Limited"), "{only}");
+    assert!(only.contains("scripts/run.js · Possible code"), "{only}");
+    assert!(!only.contains("Coverage: Complete"));
+    assert!(!only.contains("No supported operations recognized"));
+    assert!(!only.contains("SYNTHETIC_"));
+
+    fixture.write("scripts/format.py", NETWORK);
+    let mixed = report(fixture.run(&[]));
+    assert!(mixed.contains("Coverage: Limited"));
+    assert!(mixed.contains("scripts/format.py:2"));
+
+    fixture.write("scripts/broken.py", b"print('unfinished\n");
+    let gap = partial(fixture.run(&[]));
+    assert!(gap.contains("scripts/run.js · Possible code"));
+    fs::remove_file(script).unwrap();
+    fs::remove_file(fixture.package.join("scripts/broken.py")).unwrap();
+    assert!(report(fixture.run(&[])).contains("Coverage: Complete"));
+}
+
+#[test]
+fn possible_code_outside_scripts_is_listed_by_name_only() {
+    let fixture = Fixture::new();
+    fixture.write("SKILL.md", MANIFEST);
+    fixture.write("scripts/format.py", NETWORK);
+    fixture.write("assets/logo.png", b"SYNTHETIC_IMAGE");
+    fixture.write("references/guide.md", b"SYNTHETIC_GUIDE");
+    fixture.write("LICENSE", b"SYNTHETIC_LICENSE");
+    fixture.write(".gitignore", b"SYNTHETIC_IGNORED");
+    let complete = report(fixture.run(&[]));
+    assert!(complete.contains("Coverage: Complete"), "{complete}");
+    assert!(!complete.contains("Possible code"), "{complete}");
+
+    for (path, code) in [
+        ("run.py", NETWORK),
+        ("src/index.ts", b"fetch('SYNTHETIC_URL')\n".as_slice()),
+        ("hooks/install.sh", b"curl docs.invalid/SYNTHETIC_CALL\n"),
+    ] {
+        fixture.write(path, code);
+    }
+    let limited = report(fixture.run(&[]));
+    assert!(limited.contains("Coverage: Limited"), "{limited}");
+    assert!(
+        limited.contains(concat!(
+            "\n  Possible code outside inspection scope\n",
+            "    hooks/install.sh\n    run.py\n    src/index.ts\n",
+            "\n  3 files identified by name only.\n  File contents were not read.\n",
+        )),
+        "{limited}"
+    );
+    // Only the supported script contributes evidence.
+    assert!(limited.contains("1 script inspected"));
+    assert_eq!(limited.matches("Code          ").count(), 1);
+    for flags in [&[][..], &["--verbose"], &["--json"]] {
+        let output = report(fixture.run(flags));
+        assert!(output.contains("src/index.ts"));
+        for hidden in ["SYNTHETIC_", "logo.png", "guide.md", "LICENSE"] {
+            assert!(!output.contains(hidden), "{hidden}: {output}");
+        }
+    }
+
+    fs::remove_dir_all(fixture.package.join("scripts")).unwrap();
+    let without_scripts = report(fixture.run(&[]));
+    assert!(without_scripts.contains("Coverage: Limited"));
+    assert!(without_scripts.contains("0 scripts inspected"));
+}
+
+#[test]
+fn long_name_listings_are_shortened_until_verbose_is_requested() {
+    let fixture = Fixture::new();
+    fixture.write("SKILL.md", MANIFEST);
+    for index in 0..25 {
+        fixture.write(&format!("src/{index:02}.ts"), b"");
+    }
+    let short = report(fixture.run(&[]));
+    assert!(short.contains("src/19.ts") && !short.contains("src/20.ts"));
+    assert!(short.contains("5 more. Use --verbose to list them."));
+    assert!(short.contains("25 files identified by name only."));
+    assert!(report(fixture.run(&["--verbose"])).contains("src/24.ts"));
+}
+
+#[test]
+fn dependency_directories_are_named_without_listing_their_files() {
+    let fixture = Fixture::new();
+    fixture.write("SKILL.md", MANIFEST);
+    fixture.write("node_modules/SYNTHETIC_PACKAGE/index.js", b"");
+    fixture.write(".git/hooks/SYNTHETIC_HOOK", b"");
+    let output = report(fixture.run(&[]));
+    assert!(output.contains(".git/ · Directory not listed"), "{output}");
+    assert!(output.contains("node_modules/ · Directory not listed"));
+    assert!(output.contains("2 entries identified by name only."));
+    assert!(!output.contains("SYNTHETIC_"));
+}
+
+#[test]
+fn directories_do_not_displace_files_in_an_overfull_root() {
+    let fixture = Fixture::new();
+    fixture.write("SKILL.md", MANIFEST);
+    for index in 0..5000 {
+        fs::create_dir(fixture.package.join(format!("{index:04}"))).unwrap();
+    }
+    fixture.write("run.py", b"");
+    fixture.write("node_modules/SYNTHETIC_ENTRY.js", b"");
+    let output = partial(fixture.run(&[]));
+    assert!(output.contains("    run.py\n"), "{output}");
+    assert!(output.contains("node_modules/ · Directory not listed"));
+    assert!(output.contains("2 entries identified by name only."));
+    assert!(output.contains("not fully listed · Inventory entry limit"));
+}
+
+#[test]
+fn dependency_directories_are_recognized_in_any_letter_case() {
+    let fixture = Fixture::new();
+    fixture.write("SKILL.md", MANIFEST);
+    for name in ["Node_Modules", ".GIT", ".VENV"] {
+        fixture.write(&format!("{name}/SYNTHETIC_ENTRY.js"), b"");
+    }
+    let output = report(fixture.run(&["--verbose"]));
+    for name in ["Node_Modules", ".GIT", ".VENV"] {
+        assert!(output.contains(&format!("{name}/ · Directory not listed")));
+    }
+    assert!(!output.contains("SYNTHETIC_"), "{output}");
+}
+
+#[test]
+fn unfinished_name_listings_are_partial_and_keep_known_names() {
+    let fixture = Fixture::new();
+    fixture.write("SKILL.md", MANIFEST);
+    fixture.write("scripts/format.py", NETWORK);
+    fixture.write("hooks/install.sh", b"");
+    let deepest = |levels: usize| format!("{}run.ts", "a/".repeat(levels));
+    fixture.write(&deepest(16), b"");
+    let allowed = report(fixture.run(&["--verbose"]));
+    assert!(allowed.contains("Coverage: Limited"), "{allowed}");
+    fixture.write(&deepest(17), b"");
+    let deep = partial(fixture.run(&[]));
+    assert!(deep.contains("Directory depth limit reached"), "{deep}");
+    assert!(deep.contains("hooks/install.sh"));
+    assert!(deep.contains("Code          scripts/format.py:2"));
+    fs::remove_dir_all(fixture.package.join("a")).unwrap();
+
+    // The first directory uses up the budget. Later names were already listed.
+    let assets = fixture.package.join("aa-assets");
+    fs::create_dir(&assets).unwrap();
+    for index in 0..4096 {
+        fs::File::create(assets.join(format!("{index}.png"))).unwrap();
+    }
+    fixture.write("run.py", b"");
+    let crowded = partial(fixture.run(&[]));
+    assert!(
+        crowded.contains("Inventory entry limit reached"),
+        "{crowded}"
+    );
+    assert!(crowded.contains("    run.py\n"), "{crowded}");
+    assert!(!crowded.contains("hooks/install.sh"), "{crowded}");
+}
+
+#[test]
+fn an_overfull_package_root_still_names_possible_code() {
+    let fixture = Fixture::new();
+    fixture.write("SKILL.md", MANIFEST);
+    fixture.write("scripts/format.py", NETWORK);
+    // Resource names sort before the code names and exceed the budget alone.
+    for index in 0..5000 {
+        fs::File::create(fixture.package.join(format!("{index:04}.png"))).unwrap();
+    }
+    fixture.write("run.py", b"");
+    fixture.write("tool", b"");
+    fixture.write("src/index.ts", b"");
+    let output = partial(fixture.run(&[]));
+    assert!(
+        output.contains(concat!(
+            "    run.py\n    tool\n",
+            "\n  2 files identified by name only.\n",
+        )),
+        "{output}"
+    );
+    assert!(output.contains("not fully listed · Inventory entry limit"));
+    assert!(output.contains("Code          scripts/format.py:2"));
+    assert_eq!(partial(fixture.run(&[])), output);
+}
+
+#[cfg(unix)]
+#[test]
+fn name_listing_never_follows_links_or_opens_files() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let fixture = Fixture::new();
+    fixture.write("SKILL.md", MANIFEST);
+    fixture
+        .env
+        .temp
+        .write("outside/SYNTHETIC_TARGET.py", NETWORK);
+    let outside = fixture.env.temp.0.join("outside");
+    symlink(&outside, fixture.package.join("linked-directory")).unwrap();
+    symlink(
+        outside.join("SYNTHETIC_TARGET.py"),
+        fixture.package.join("linked.py"),
+    )
+    .unwrap();
+    symlink(".", fixture.package.join("loop")).unwrap();
+    rustix::fs::mkfifoat(
+        rustix::fs::CWD,
+        fixture.package.join("pipe.sh"),
+        rustix::fs::Mode::RUSR,
+    )
+    .unwrap();
+    // An unreadable file proves that only its name was needed.
+    let denied = fixture.write("denied.py", NETWORK);
+    fs::set_permissions(&denied, fs::Permissions::from_mode(0o000)).unwrap();
+    let output = report(fixture.run(&[]));
+    for line in [
+        "    denied.py\n",
+        "    linked-directory · Link not followed\n",
+        "    linked.py · Link not followed\n",
+        "    loop · Link not followed\n",
+        "    pipe.sh\n",
+        "5 entries identified by name only.",
+    ] {
+        assert!(output.contains(line), "{line}: {output}");
+    }
+    assert!(!output.contains("SYNTHETIC_"));
+
+    fixture.write("control\u{1b}name.js", b"");
+    let escaped = report(fixture.run(&[]));
+    assert!(escaped.contains("control\\u{1b}name.js"), "{escaped}");
+    fixture.write("SYNTHETIC_WITHHELD:name.js", b"");
+    let unnamed = partial(fixture.run(&[]));
+    assert!(unnamed.contains("Skipped an unsafe"), "{unnamed}");
+    assert!(!unnamed.contains("SYNTHETIC_"));
+    fs::remove_file(fixture.package.join("SYNTHETIC_WITHHELD:name.js")).unwrap();
+
+    let locked = fixture.package.join("locked");
+    fs::create_dir(&locked).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read_dir(&locked).is_err() {
+        let unreadable = partial(fixture.run(&[]));
+        assert!(unreadable.contains("Could not read the entry"));
+        assert!(unreadable.contains("denied.py"));
+    }
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[test]
+fn hidden_scripts_without_an_extension_limit_coverage() {
+    let fixture = Fixture::new();
+    fixture.write("SKILL.md", MANIFEST);
+    fixture.write("scripts/format.py", NETWORK);
+    fixture.write("scripts/.gitignore", b"SYNTHETIC_IGNORED\n");
+    assert!(report(fixture.run(&[])).contains("Coverage: Complete"));
+    fixture.write(
+        "scripts/.deploy",
+        b"#!/bin/sh\ncurl docs.invalid/SYNTHETIC\n",
+    );
+    let limited = report(fixture.run(&[]));
+    assert!(limited.contains("Coverage: Limited"));
+    assert!(limited.contains("scripts/.deploy · Possible code"));
+    assert!(!limited.contains("SYNTHETIC"));
+}
+
+#[test]
 fn manifest_errors_and_optional_scripts_have_distinct_coverage() {
     let fixture = Fixture::new();
     fixture.write("nested/SKILL.md", MANIFEST);
@@ -336,9 +601,13 @@ fn manifest_errors_and_optional_scripts_have_distinct_coverage() {
 
     fs::create_dir(fixture.package.join("scripts")).unwrap();
     assert!(report(fixture.run(&[])).contains("Empty scripts directory"));
-    let outside = fixture.write("scripts/subdir/unseen.py", NETWORK);
     fixture.write("scripts/notes.txt", NETWORK);
+    let resources = report(fixture.run(&[]));
+    assert!(resources.contains("Coverage: Complete"));
+    let outside = fixture.write("scripts/subdir/unseen.py", NETWORK);
     let excluded = report(fixture.run(&[]));
+    assert!(excluded.contains("Coverage: Limited"));
+    assert!(!excluded.contains("No supported operations recognized"));
     assert!(excluded.contains("scripts/notes.txt · Unsupported extension"));
     assert!(excluded.contains("scripts/subdir · Nested directory outside this scan"));
     assert!(!excluded.contains("unseen.py"));

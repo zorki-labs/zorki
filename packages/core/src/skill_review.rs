@@ -16,7 +16,7 @@ use crate::inventory::{
     Inventory, ProjectScope, Resources, ReviewInput, Skill, SkillLocation, build_inventory,
     inspect_manifest,
 };
-use crate::skill_package::{PackageFiles, PackageReview};
+use crate::skill_package::{OutsideCode, PackageFiles, PackageReview};
 
 use crate::coverage::{CoverageGap, SkipReason};
 use crate::evidence::{CapabilityObservation, ComparisonStatus, Finding};
@@ -305,7 +305,15 @@ impl ReviewBuilder {
     }
 
     /// Finalize a review for the single manifest already submitted with `inspect_skill`.
-    pub fn finish_selected(self, mut skill: Skill, files: PackageFiles) -> Inspection {
+    ///
+    /// `outside` holds the names of possible code outside `scripts/`. These
+    /// entries limit code coverage, and an incomplete listing makes it partial.
+    pub fn finish_selected(
+        self,
+        mut skill: Skill,
+        files: PackageFiles,
+        outside: OutsideCode,
+    ) -> Inspection {
         let id = skill.id().clone();
         let name = skill.name().to_owned();
         let metadata = skill.take_selected_metadata();
@@ -321,7 +329,10 @@ impl ReviewBuilder {
             }],
             None,
         );
-        let report = self.finish(&inventory, Vec::new(), Some(BTreeMap::from([(id, files)])));
+        let mut report = self.finish(&inventory, Vec::new(), Some(BTreeMap::from([(id, files)])));
+        if let Some(packages) = &mut report.packages {
+            packages.record_outside(outside);
+        }
         Inspection {
             name,
             metadata,

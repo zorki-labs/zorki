@@ -36,11 +36,12 @@ fn script_only_change_preserves_baseline_through_repeated_comparisons() {
         "scripts/format.py:2",
         "No matching direct instruction detected",
         "Coverage: Complete",
+        "Package scope: SKILL.md and direct scripts/ entries",
     ] {
         assert!(changes.contains(text), "{text}: {changes}");
     }
     let verbose = report(f.run(&["changes", "--packages", "-v"]));
-    assert!(verbose.contains("Schema 2"));
+    assert!(verbose.contains("Schema 3"));
     assert!(verbose.contains("Script analyzer"));
     assert!(verbose.contains("not observed → observed"));
     assert_eq!(changes, report(f.run(&["changes", "--packages"])));
@@ -86,7 +87,7 @@ fn profiles_are_independent_across_scopes_and_damaged_state() {
     assert!(report(f.run(&["changes", "--packages", "--user-only"])).contains("User only"));
     for broken in [
         "{PRIVATE_INVALID_DATA".into(),
-        package.replace("\"schema\":2", "\"schema\":99"),
+        package.replace("\"schema\":3", "\"schema\":99"),
     ] {
         fs::write(&package_path, &broken).unwrap();
         let error = failure(f.run(&["changes", "--packages"]));
@@ -251,6 +252,60 @@ fn unknown_scripts_keep_positive_changes_and_block_snapshot_publication() {
     assert!(!changes.contains("PRIVATE_"));
     partial(f.run(&["snapshot", "--packages", "--replace"]));
     assert_eq!(fs::read(&path).unwrap(), saved);
+}
+
+#[test]
+fn unread_code_limits_the_comparison_without_failing_it() {
+    let f = Environment::new("work");
+    f.manifest(SKILL, MANIFEST);
+    f.script(SKILL, "format.py", NEUTRAL);
+    let unread = f.script(
+        SKILL,
+        "run.js",
+        b"fetch('https://example.invalid/PRIVATE')\n",
+    );
+    report(f.run(&["snapshot", "--packages"]));
+    let changes = report(f.run(&["changes", "--packages"]));
+    assert!(changes.contains("Coverage: Limited"), "{changes}");
+    assert!(!changes.contains("Coverage: Complete"));
+    assert!(changes.contains("review --packages"));
+    assert!(!changes.contains("PRIVATE"));
+    fs::rename(&unread, unread.with_extension("txt")).unwrap();
+    // The baseline still describes a package with unread code.
+    let changes = report(f.run(&["changes", "--packages"]));
+    assert!(changes.contains("Coverage: Limited"), "{changes}");
+    assert!(!changes.contains("review --packages"));
+    report(f.run(&["snapshot", "--packages", "--replace"]));
+    let changes = report(f.run(&["changes", "--packages"]));
+    assert!(changes.contains("Coverage: Complete"), "{changes}");
+}
+
+#[test]
+fn moving_an_operation_out_of_unread_code_does_not_make_it_new() {
+    let f = Environment::new("work");
+    f.manifest(SKILL, MANIFEST);
+    let unread = f.script(SKILL, "run.js", b"fetch('PRIVATE_URL')\n");
+    report(f.run(&["snapshot", "--packages"]));
+    let saved = fs::read_to_string(f.baseline()).unwrap();
+    assert!(!saved.contains("run.js") && !saved.contains("PRIVATE_"));
+    fs::remove_file(unread).unwrap();
+    f.script(SKILL, "run.py", NETWORK);
+    let changes = report(f.run(&["changes", "--packages"]));
+    for text in [
+        "Coverage: Limited",
+        "The baseline contains possible code that was not analyzed.",
+        "scripts/run.py · Added",
+        "? CAP-001 Network access · Code",
+        "Code · scripts/run.py:2",
+    ] {
+        assert!(changes.contains(text), "{text}: {changes}");
+    }
+    assert!(!changes.contains("+ CAP-001 Network access"));
+    assert!(!changes.contains("review --packages"));
+
+    report(f.run(&["snapshot", "--packages", "--replace"]));
+    let settled = report(f.run(&["changes", "--packages"]));
+    assert!(settled.contains("Coverage: Complete"));
 }
 
 #[test]

@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 
+use zorki_core::coverage::CodeCoverage;
 use zorki_core::evidence::Capability;
 use zorki_core::evidence::{CodeMatch, Lines, TextEvidence};
 use zorki_core::inventory::Inventory;
@@ -11,6 +12,11 @@ use zorki_core::skill_package::{
 use super::inventory::{plural, safe_text, wrapped};
 use super::review::{capability_label, skill_path};
 
+pub(super) const LIMITED: &str = "Limited · Possible code was not analyzed";
+
+/// Part of each package that review and comparison cover.
+pub(super) const PACKAGE_SCOPE: &str = "SKILL.md and direct scripts/ entries";
+
 pub(super) fn render_coverage_counts(
     out: &mut impl Write,
     summary: &PackageSummary,
@@ -18,6 +24,7 @@ pub(super) fn render_coverage_counts(
     for (label, count) in [
         ("Partially inspected", summary.incomplete),
         ("Scripts skipped", summary.skipped),
+        ("Possible unread code", summary.unanalyzed),
         ("Unsupported extensions", summary.unsupported),
         ("Nested directories", summary.nested),
         ("No scripts directory", summary.absent),
@@ -146,6 +153,9 @@ pub(super) fn render_sources(
             "No matching operation recognized in the inspected scripts. Other implementations remain possible."
         }
         CodeMatch::NoSupportedScripts => "Code          No supported scripts inspected",
+        CodeMatch::Unknown if sources.code_coverage == CodeCoverage::Limited => {
+            "Code          Unknown · Possible code was not analyzed"
+        }
         CodeMatch::Unknown => "Code          Unknown · package inspection incomplete",
     };
     wrapped(out, "    ", message)
@@ -216,7 +226,10 @@ pub(super) fn render_coverage(
             PackageFiles::Listed(files) => {
                 let mut header = false;
                 for file in files {
-                    if !verbose && file.outcome.problem().is_none() {
+                    if !verbose
+                        && file.outcome.problem().is_none()
+                        && !file.outcome.limits_code_coverage()
+                    {
                         continue;
                     }
                     if !header {
@@ -244,6 +257,7 @@ pub(super) fn render_script(out: &mut impl Write, indent: &str, file: &Script) -
             None => "Inspected".into(),
         },
         ScriptOutcome::Unsupported => "Unsupported extension".into(),
+        ScriptOutcome::UnanalyzedCode => "Possible code · No analyzer for this file type".into(),
         ScriptOutcome::Nested => "Nested directory outside this scan".into(),
     };
     let detail = match file.relative_path() {

@@ -133,8 +133,12 @@ manifests and supported MCP declarations. See [local state handling](SECURITY.md
 
 `inspect DIR --json` writes one versioned machine report. Use
 `--allow-redirected-output` when you intend to export local identifiers or
-run discovery or inspection in CI. A partial inspection can return exit 1
-with useful evidence. See the [JSON v1 contract](schemas/README.md)
+run discovery or inspection in CI. `Coverage: Limited` names possible code
+that Zorki did not analyze, such as JavaScript or a script outside
+`scripts/`. Zorki lists those files by name without opening them. A partial
+inspection can return exit 1 with useful evidence. `review --packages` and
+`changes --packages` cover only `SKILL.md` and direct `scripts/` entries, and
+their reports state this scope. See the [JSON v1 contract](schemas/README.md)
 and [schema](schemas/inspect-v1.schema.json).
 
 ### What the report shows

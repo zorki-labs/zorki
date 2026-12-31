@@ -7,6 +7,7 @@ use zorki_core::environment::{
 use zorki_core::evidence::{Capability, CodeMatch, TextEvidence};
 use zorki_core::skill_package::PackageReport;
 
+use super::super::package_review::PACKAGE_SCOPE;
 use super::super::review::capability_label;
 use super::{
     SkillLocationLabels, package_path, render_baseline, render_comparison_gaps,
@@ -28,9 +29,31 @@ pub(super) fn render(
     render_finding_summary(out, report)?;
     if report.partial() {
         render_comparison_gaps(out, report, labels)?;
+        if packages.limited() {
+            writeln!(
+                out,
+                "  Possible code outside this comparison was not analyzed."
+            )?;
+        }
+    } else if packages.limited() {
+        writeln!(out, "  Coverage: Limited · Possible code was not compared")?;
+        let (before, now) = packages.unread_code();
+        if before {
+            writeln!(
+                out,
+                "  The baseline contains possible code that was not analyzed."
+            )?;
+        }
+        if now {
+            writeln!(
+                out,
+                "  To list current files, run review --packages with the same scope."
+            )?;
+        }
     } else {
         writeln!(out, "  Coverage: Complete")?;
     }
+    writeln!(out, "  Package scope: {PACKAGE_SCOPE}")?;
     if !packages.code_comparable() {
         writeln!(
             out,

@@ -80,6 +80,8 @@ impl PackageChange<'_> {
 pub struct PackageChanges<'a> {
     /// Skill changes ordered by source and relative manifest path.
     skills: Vec<PackageChange<'a>>,
+    /// Whether the baseline and current packages contain possible unread code.
+    unread_code: (bool, bool),
     /// Whether script capability evidence is comparable.
     code_comparable: bool,
     /// Whether manifest capability evidence is comparable.
@@ -94,6 +96,16 @@ impl<'a> PackageChanges<'a> {
     /// Skill changes ordered by source and relative manifest path.
     pub fn skills(&self) -> &[PackageChange<'a>] {
         &self.skills
+    }
+
+    /// Whether either side contains possible code outside the comparison.
+    pub const fn limited(&self) -> bool {
+        self.unread_code.0 || self.unread_code.1
+    }
+
+    /// Whether the baseline and current packages contain possible unread code.
+    pub const fn unread_code(&self) -> (bool, bool) {
+        self.unread_code
     }
 
     /// Whether script capability evidence is comparable.
@@ -144,6 +156,10 @@ impl PackageProjection {
         let ids: BTreeSet<_> = prior.keys().chain(observed.keys()).copied().collect();
         let mut report = PackageChanges {
             skills: Vec::new(),
+            unread_code: (
+                self.skills.iter().any(|package| package.unread_code),
+                current.review.summary().is_limited(),
+            ),
             code_comparable: self.script_analyzer == SCRIPT_EVIDENCE_VERSION,
             manifest_comparable: self.manifest_analyzer == MANIFEST_CAPABILITY_VERSION,
             script_versions: (&self.script_analyzer, SCRIPT_EVIDENCE_VERSION),
@@ -278,7 +294,11 @@ impl<'a> FileComparison<'a> {
             let new = new_entries.get(path).map(|entry| &entry.script().outcome);
             let now_outside = matches!(
                 new,
-                Some(ScriptOutcome::Unsupported | ScriptOutcome::Nested)
+                Some(
+                    ScriptOutcome::Unsupported
+                        | ScriptOutcome::UnanalyzedCode
+                        | ScriptOutcome::Nested
+                )
             );
             let outside = old.is_some() && (now_outside || !supported(artifact));
             if outside {
@@ -367,7 +387,19 @@ fn compare_capabilities(
 ) -> Vec<CapabilityChange> {
     let mut changes = Vec::new();
     let code_covered = !scope_changed
-        && new.is_some_and(|package| package.code_coverage() != CodeCoverage::Partial);
+        && new.is_some_and(|package| {
+            // Unread code can still contain an operation that left the supported scripts.
+            matches!(
+                package.code_coverage(),
+                CodeCoverage::Complete | CodeCoverage::NoSupportedScripts
+            )
+        });
+    // Unread baseline code could already contain an operation that is first observed now.
+    let code_addition = if old.is_some_and(|package| package.unread_code) {
+        Change::Unknown
+    } else {
+        addition
+    };
     for capability in Capability::ALL {
         let current = new.map(|package| package.sources(capability));
         if versions.code_comparable {
@@ -386,7 +418,7 @@ fn compare_capabilities(
                 before,
                 after,
                 code_covered,
-                addition,
+                code_addition,
             ));
         }
         if versions.manifest_comparable {

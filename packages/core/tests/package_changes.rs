@@ -30,11 +30,13 @@ enum File<'a> {
     FirstOfTwoReads,
     Link,
     Nested,
+    Unread,
     Unstable,
 }
 
 use File::{
-    AnalysisOnly, Bytes, FirstOfTwoReads, ForeignRead, Link, Nested, OversizedRetry, Unstable,
+    AnalysisOnly, Bytes, FirstOfTwoReads, ForeignRead, Link, Nested, OversizedRetry, Unread,
+    Unstable,
 };
 
 struct TestPackage<'a> {
@@ -126,6 +128,7 @@ fn observe(inputs: &[TestPackage<'_>], lock: Option<&[u8]>) -> Observation {
                             ScriptOutcome::Skipped(Problem::Input(InputIssue::UnstableRead))
                         }
                         Nested => ScriptOutcome::Nested,
+                        Unread => ScriptOutcome::without_analyzer(name),
                     };
                     CapturedScript::unverified(Script { path, outcome })
                 })
@@ -167,6 +170,85 @@ fn code_changes(report: &PackageChanges<'_>) -> Vec<(CapabilitySource, Change)> 
             (item.source, item.change)
         })
         .collect()
+}
+
+#[test]
+fn an_operation_that_can_move_to_unread_code_is_not_reported_as_removed() {
+    let baseline = save(project(PLAIN, &[("a.py", Bytes(NETWORK))], None));
+    for (unread, limited, change) in [
+        ("run.js", true, Change::Unknown),
+        ("notes.txt", false, Change::Removed),
+    ] {
+        let current = project(PLAIN, &[("a.py", Bytes(QUIET)), (unread, Unread)], None);
+        let report = baseline.compare(&current).unwrap();
+        assert!(!report.partial(), "{unread}");
+        let packages = report.packages().unwrap();
+        assert_eq!(packages.limited(), limited, "{unread}");
+        assert_eq!(
+            code_changes(packages),
+            [(CapabilitySource::Code, change)],
+            "{unread}"
+        );
+        let [skill] = packages.skills() else {
+            panic!("expected one Skill");
+        };
+        // The file itself was read, so its own evidence stays conclusive.
+        assert_eq!(skill.scripts[0].capabilities[0].change, Change::Removed);
+    }
+}
+
+#[test]
+fn an_operation_that_can_come_from_unread_baseline_code_is_not_reported_as_new() {
+    let current = project(PLAIN, &[("run.py", Bytes(NETWORK))], None);
+    for (unread, entry, limited, change) in [
+        ("run.js", Unread, true, Change::Unknown),
+        (".deploy", Unread, true, Change::Unknown),
+        ("lib", Nested, true, Change::Unknown),
+        ("notes.txt", Unread, false, Change::Added),
+        (".gitignore", Unread, false, Change::Added),
+    ] {
+        let saved = save(project(PLAIN, &[(unread, entry)], None));
+        let bytes = saved.encode().unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains(unread));
+        let baseline = Baseline::decode(&bytes, scope(), BaselineProfile::Packages).unwrap();
+        let report = baseline.compare(&current).unwrap();
+        assert!(!report.partial(), "{unread}");
+        let packages = report.packages().unwrap();
+        assert_eq!(packages.unread_code(), (limited, false), "{unread}");
+        assert_eq!(packages.limited(), limited, "{unread}");
+        assert_eq!(
+            code_changes(packages),
+            [(CapabilitySource::Code, change)],
+            "{unread}"
+        );
+        let [skill] = packages.skills() else {
+            panic!("expected one Skill");
+        };
+        // The new file is a separate observation with its own conclusive result.
+        assert_eq!(skill.change, Change::Modified);
+        assert_eq!(skill.scripts[0].content, Some(Change::Added));
+        assert_eq!(skill.scripts[0].capabilities[0].change, Change::Added);
+    }
+}
+
+#[test]
+fn baselines_without_the_unread_code_state_need_a_new_capture() {
+    let bytes = save(project(PLAIN, &[("a.py", Bytes(QUIET))], None))
+        .encode()
+        .unwrap();
+    let decode = |json: &serde_json::Value| {
+        Baseline::decode(
+            &serde_json::to_vec(json).unwrap(),
+            scope(),
+            BaselineProfile::Packages,
+        )
+    };
+    let mut json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let package = json["packages"]["skills"][0].as_object_mut().unwrap();
+    package.remove("unread_code").unwrap();
+    assert!(matches!(decode(&json), Err(BaselineError::Invalid)));
+    json["schema"] = 2.into();
+    assert!(matches!(decode(&json), Err(BaselineError::Version)));
 }
 
 #[test]

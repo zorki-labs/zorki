@@ -8,7 +8,7 @@ use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat, fstat, open, openat
 use rustix::io::Errno;
 use zorki_core::{MAX_INPUT_BYTES, inventory::InputIssue};
 
-use super::{Identity, Kind, OpenedFile, ReadBudget, collect_entries, descend};
+use super::{Identity, Kind, OpenedFile, ReadBudget, descend};
 
 const DIR_FLAGS: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
@@ -116,13 +116,14 @@ impl Directory {
         })
     }
 
-    pub(crate) fn entries(&self, budget: &mut ReadBudget) -> Result<Vec<OsString>, InputIssue> {
-        let entries = Dir::read_from(&self.0).map_err(issue)?.map(|entry| {
+    pub(super) fn names(
+        &self,
+    ) -> Result<impl Iterator<Item = Result<OsString, InputIssue>>, InputIssue> {
+        Ok(Dir::read_from(&self.0).map_err(issue)?.map(|entry| {
             entry
                 .map(|entry| OsStr::from_bytes(entry.file_name().to_bytes()).to_owned())
                 .map_err(issue)
-        });
-        collect_entries(entries, budget)
+        }))
     }
 
     pub(crate) fn same_as(&self, other: &Self) -> Result<bool, InputIssue> {

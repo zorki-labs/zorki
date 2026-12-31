@@ -2,11 +2,11 @@ use serde::ser::SerializeSeq as _;
 use serde::{Serialize, Serializer};
 use zorki_core::coverage::{BodyCoverage, Coverage as CoreCoverage, CoverageGap, SkipReason};
 use zorki_core::coverage::{CodeCoverage, Problem};
-use zorki_core::inventory::InputIssue;
-use zorki_core::skill_package::{PackageFiles, PackageReport, ScriptOutcome};
+use zorki_core::inventory::{ArtifactIdRef, InputIssue};
+use zorki_core::skill_package::{OutsideKind, PackageFiles, PackageReport, ScriptOutcome};
 use zorki_core::skill_review::Inspection;
 
-use super::{MANIFEST, ScriptPath};
+use super::{MANIFEST, SafePath};
 
 #[derive(Serialize)]
 pub(super) struct Coverage<'a> {
@@ -23,6 +23,7 @@ impl<'a> From<&'a Inspection> for Coverage<'a> {
         Self {
             status: match review.coverage() {
                 CoreCoverage::Complete => "complete",
+                CoreCoverage::Limited => "limited",
                 CoreCoverage::Partial => "partial",
             },
             body: match review.body_coverage() {
@@ -32,6 +33,7 @@ impl<'a> From<&'a Inspection> for Coverage<'a> {
             },
             code: match package.code_coverage() {
                 CodeCoverage::Complete => "complete",
+                CodeCoverage::Limited => "limited",
                 CodeCoverage::NoSupportedScripts => "no_supported_scripts",
                 CodeCoverage::Partial => "partial",
             },
@@ -67,16 +69,44 @@ impl Serialize for Gaps<'_> {
             seq.serialize_element(&Gap::ScriptsDirectory { reason })?;
         }
         for entry in self.package.script_entries() {
-            let outcome = &entry.script().outcome;
-            if let Some(problem) = outcome.problem() {
-                let state = match outcome {
-                    ScriptOutcome::Inspected(_) => "incomplete",
-                    _ => "skipped",
-                };
-                seq.serialize_element(&Gap::Script {
-                    path: ScriptPath::new(entry.artifact()),
-                    state,
-                    reason: Reason::from(problem),
+            let script = entry.script();
+            let (state, reason) = match &script.outcome {
+                ScriptOutcome::Inspected(review) => match review.problem {
+                    Some(problem) => ("incomplete", Reason::from(problem)),
+                    None => continue,
+                },
+                ScriptOutcome::Skipped(problem) => ("skipped", Reason::from(*problem)),
+                ScriptOutcome::UnanalyzedCode => ("out_of_scope", Reason::NoAnalyzer),
+                ScriptOutcome::Nested => ("out_of_scope", Reason::NestedDirectory),
+                ScriptOutcome::Unsupported => continue,
+            };
+            // A directory has no file identity, but its label follows the same rules.
+            let label = script
+                .relative_path()
+                .and_then(|path| ArtifactIdRef::script(self.package.skill(), path));
+            seq.serialize_element(&Gap::Script {
+                path: SafePath::script(label),
+                state,
+                reason,
+            })?;
+        }
+        if let Some(outside) = self.package.outside() {
+            for entry in outside.entries() {
+                seq.serialize_element(&Gap::Package {
+                    path: Some(SafePath::new(Some(entry.relative_path()))),
+                    state: "out_of_scope",
+                    reason: match entry.kind() {
+                        OutsideKind::File => Reason::OutsideScripts,
+                        OutsideKind::Link => Reason::Link,
+                        OutsideKind::Directory => Reason::NotListed,
+                    },
+                })?;
+            }
+            if let Some(issue) = outside.issue() {
+                seq.serialize_element(&Gap::Package {
+                    path: None,
+                    state: "incomplete",
+                    reason: Reason::from(issue),
                 })?;
             }
         }
@@ -96,7 +126,13 @@ enum Gap<'a> {
     },
     Script {
         #[serde(flatten)]
-        path: ScriptPath<'a>,
+        path: SafePath<'a>,
+        state: &'static str,
+        reason: Reason,
+    },
+    Package {
+        #[serde(flatten)]
+        path: Option<SafePath<'a>>,
         state: &'static str,
         reason: Reason,
     },
@@ -114,6 +150,8 @@ pub(super) enum Reason {
     FileLimit,
     ByteLimit,
     EntryLimit,
+    DepthLimit,
+    PathLimit,
     UnclosedFrontmatter,
     InvalidUtf8,
     NotReviewed,
@@ -123,6 +161,10 @@ pub(super) enum Reason {
     Binary,
     Syntax,
     AnalyzerLimit,
+    NoAnalyzer,
+    NestedDirectory,
+    OutsideScripts,
+    NotListed,
 }
 
 impl From<InputIssue> for Reason {
@@ -139,6 +181,8 @@ impl From<InputIssue> for Reason {
             InputIssue::FileLimit => Self::FileLimit,
             InputIssue::ByteLimit => Self::ByteLimit,
             InputIssue::EntryLimit => Self::EntryLimit,
+            InputIssue::DepthLimit => Self::DepthLimit,
+            InputIssue::PathLimit => Self::PathLimit,
         }
     }
 }

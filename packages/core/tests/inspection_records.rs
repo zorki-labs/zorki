@@ -14,7 +14,9 @@ use zorki_core::inventory::{
     inspect_skill,
 };
 use zorki_core::mcp::Format;
-use zorki_core::skill_package::{PackageFiles, Script, ScriptOutcome, inspect};
+use zorki_core::skill_package::{
+    OutsideCode, OutsideKind, PackageFiles, Script, ScriptOutcome, inspect,
+};
 use zorki_core::skill_review::ReviewBuilder;
 
 const MANIFEST: &[u8] =
@@ -67,6 +69,8 @@ fn review_records_completed_partial_and_out_of_scope_checks() {
         Ok(MANIFEST),
         RESOURCES,
     );
+    let mut outside = OutsideCode::default();
+    outside.observe("src/PRIVATE_MODULE.ts", OutsideKind::File);
     let inspection = review.finish_selected(
         skill,
         PackageFiles::Listed(vec![
@@ -84,10 +88,15 @@ fn review_records_completed_partial_and_out_of_scope_checks() {
                 outcome: ScriptOutcome::Unsupported,
             },
             Script {
+                path: "scripts/run.js".into(),
+                outcome: ScriptOutcome::UnanalyzedCode,
+            },
+            Script {
                 path: "scripts/nested".into(),
                 outcome: ScriptOutcome::Nested,
             },
         ]),
+        outside,
     );
     let records: Vec<_> = inspection.review().inspection_records().collect();
     for operation in [
@@ -97,6 +106,10 @@ fn review_records_completed_partial_and_out_of_scope_checks() {
     ] {
         assert_eq!(outcomes(&records, operation), [Outcome::Completed]);
     }
+    assert_eq!(
+        outcomes(&records, Kind::PackageNames),
+        [Outcome::OutOfScope(Reason::CodeOutsideScripts)],
+    );
     assert_eq!(
         outcomes(&records, Kind::ScriptAnalysis(Some(Language::Shell))),
         [
@@ -108,6 +121,7 @@ fn review_records_completed_partial_and_out_of_scope_checks() {
         outcomes(&records, Kind::ScriptAnalysis(None)),
         [
             Outcome::OutOfScope(Reason::UnsupportedScript),
+            Outcome::OutOfScope(Reason::UnanalyzedCode),
             Outcome::OutOfScope(Reason::NestedScriptDirectory),
         ],
     );

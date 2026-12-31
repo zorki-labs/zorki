@@ -72,20 +72,26 @@ Inspection creates no state or report files. See [local sharing guidance](../SEC
   New rule and capability IDs may appear within the published
   `SKL-[0-9]{3,}` and `CAP-[0-9]{3,}` forms. After the first public release,
   new fields or incompatible values require a new contract version.
-- `coverage.status` is `complete` or `partial`. A selected package has
+- `coverage.status` is `complete`, `limited` or `partial`. `limited` means
+  that the requested checks finished and possible code was left unread. The
+  process returns 0 for `complete` and `limited`. A selected package has
   one required manifest. Its body coverage is `reviewed` after a successful
   assessment, including a zero-byte manifest, or `unavailable` with a
   manifest gap. The semantic validator rejects `empty` for this scope.
-  Core inventory reviews can have an empty scope. Code coverage is `complete`, `partial` or
-  `no_supported_scripts`. Missing or empty optional `scripts/` can yield
+  Core inventory reviews can have an empty scope. Code coverage is `complete`, `limited`,
+  `partial` or `no_supported_scripts`. A failed or incomplete check takes
+  precedence over `limited`. Missing or empty optional `scripts/` can yield
   complete coverage. An unreadable manifest prevents the inspection from
   starting. A readable manifest with an unusable body can coexist with
   complete script coverage.
 - `summary` carries body, script and directory counts, plus the lengths of
   `findings` and `capabilities`. `scripts_incomplete` is included in
   `scripts_inspected`. `scripts_skipped` counts script inputs skipped
-  before analysis. `unsupported_entries` and `nested_directories` count
-  excluded entries. `absent_directories`, `empty_directories` and
+  before analysis. `unanalyzed_code` counts direct files that can
+  contain code and have no analyzer. `nested_directories` counts unread
+  directories. `unsupported_entries` counts other resource files, which do
+  not limit coverage. `code_outside_scripts` counts entries outside
+  `scripts/` that can contain code. `absent_directories`, `empty_directories` and
   `unavailable_inputs` distinguish mutually exclusive outcomes for the
   selected package's `scripts/` directory. Each outcome requires zero
   reported entry counts.
@@ -99,7 +105,7 @@ Inspection creates no state or report files. See [local sharing guidance](../SEC
   corresponding manifest reason. Direct and example locations are separate.
   Both require a reviewed manifest body and `summary.bodies_reviewed` of 1.
   `code.state` is `observed`, `absent`, `no_supported_scripts` or
-  `unknown`. Only `observed` carries code locations. An operation observed
+  `unknown`. Limited coverage without a match is `unknown`. Only `observed` carries code locations. An operation observed
   during partial analysis keeps its coordinates. A category missing from
   the array provides no evidence about whether that operation was possible.
 - A location has a one-based `first_line` and `additional_lines`, the
@@ -113,16 +119,32 @@ Inspection creates no state or report files. See [local sharing guidance](../SEC
 |---|---|---|
 | `manifest` | `SKILL.md` | Input codes below, `unclosed_frontmatter`, `invalid_utf8`, `not_reviewed`, `manifest_capabilities_not_checked` |
 | `scripts_directory` | The package's optional direct-script directory | Input codes below, `manifest_unavailable` |
-| `script` | Safe direct-script label or null | Input codes below, `unsupported_encoding`, `binary`, `syntax`, `analyzer_limit` |
+| `package` | Safe package-relative path outside `scripts/`, null for a withheld label, or no path for an unfinished listing | `outside_scripts`, `link`, `not_listed`, or an input code below |
+| `script` | Safe direct-script label or null | Input codes below, `unsupported_encoding`, `binary`, `syntax`, `analyzer_limit`, `no_analyzer`, `nested_directory` |
 
 Input codes are `not_checked`, `missing`, `link`, `unsafe_entry`,
 `unreadable`, `unavailable`, `file_limit`, `byte_limit` and `entry_limit`.
-A script gap adds a state of `skipped` or `incomplete`. A directory gap
-does not carry a file path. The current CLI assesses manifest capabilities.
+A script gap adds a state of `skipped` or `incomplete`. A state of
+`out_of_scope` names an unread entry with the reason `no_analyzer` or
+`nested_directory`. These entries limit coverage and never make it partial. A directory gap
+does not carry a file path.
+
+A `package` gap with the state `out_of_scope` identifies possible code by
+name. Zorki did not open it. `outside_scripts` is a file, `link` is an entry
+whose target was not followed, and `not_listed` is a version-control or
+dependency directory whose files were not listed. These entries limit
+coverage. One `package` gap with the state `incomplete` and no path means
+that the listing did not finish. Coverage is then partial. Its reason can
+also be `depth_limit` or `path_limit`. The listed paths total at most 1 MiB,
+so these gaps add less than 3 MiB to a report. A script path repeats for
+each observed capability. A complete report stays below 24 MiB, which is the
+limit of the CI adapter. An open path appears in at most one gap. An unread or
+skipped path never carries code evidence. The current CLI assesses manifest capabilities.
 The export also projects `manifest_capabilities_not_checked` when given a
 typed inspection with text assessment disabled.
 
-Paths are `SKILL.md` or `scripts/<name>`. Excluded script labels include
+Paths are `SKILL.md`, `scripts/<name>` or a package-relative path outside
+`scripts/`. The same label rules apply to each path segment. Excluded script labels include
 absolute paths, traversal, extra segments, backslashes, colons, control and
 bidi characters, and the collector's unavailable-name placeholder. For these
 labels the report emits `"path": null, "path_withheld": true`. Each
@@ -149,7 +171,8 @@ and skipped inputs, and rejected schema examples. It also checks
 `scan` and `diff` with their existing input format options.
 
 The scope is limited to the root manifest and supported regular Python
-and shell files directly under `scripts/`. The 1 MiB per-file,
+and shell files directly under `scripts/`. Other possible code is listed by
+name. The 1 MiB per-file,
 16 MiB per-run and 4,096-entry limits apply. Zorki evaluates static
 patterns. The report cannot establish code execution, access, permission,
 an actual connection or data transfer.

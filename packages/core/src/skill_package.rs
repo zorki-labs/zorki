@@ -1,9 +1,11 @@
+mod outside;
 mod report;
 
+pub use outside::{OutsideCode, OutsideEntry, OutsideKind};
 pub use report::{CapabilitySources, PackageReport, PackageReview, PackageSummary, ScriptEntry};
 
 use crate::analysis::{SCRIPT_EVIDENCE_VERSION, ScriptPlan};
-use crate::base::{InputIssue, Language};
+use crate::base::{InputIssue, Language, may_be_code};
 use crate::coverage::{InspectionOutcome, InspectionReason, Problem};
 use crate::evidence::ScriptReview;
 
@@ -18,8 +20,10 @@ pub const UNAVAILABLE_SCRIPT_LABEL: &str = "scripts/(unavailable name)";
 pub enum ScriptOutcome {
     /// Bounded static analysis took place.
     Inspected(ScriptReview),
-    /// Its extension is outside the analyzer's scope.
+    /// Its extension identifies a resource outside the analyzer's scope.
     Unsupported,
+    /// It can contain code and has no analyzer.
+    UnanalyzedCode,
     /// It was a nested directory outside the analyzer's scope.
     Nested,
     /// A supported or unsafe entry could not be inspected.
@@ -27,6 +31,20 @@ pub enum ScriptOutcome {
 }
 
 impl ScriptOutcome {
+    /// Classify an unread file by name when no supported language applies.
+    pub fn without_analyzer(name: &str) -> Self {
+        if may_be_code(name) {
+            Self::UnanalyzedCode
+        } else {
+            Self::Unsupported
+        }
+    }
+
+    /// Whether this entry leaves possible code outside the inspection.
+    pub const fn limits_code_coverage(&self) -> bool {
+        matches!(self, Self::UnanalyzedCode | Self::Nested)
+    }
+
     pub(crate) fn inspection_outcome(&self) -> InspectionOutcome {
         use InspectionOutcome as Outcome;
         use InspectionReason as Reason;
@@ -37,6 +55,7 @@ impl ScriptOutcome {
             }),
             Self::Skipped(problem) => Reason::Script(*problem).incomplete(),
             Self::Unsupported => Outcome::OutOfScope(Reason::UnsupportedScript),
+            Self::UnanalyzedCode => Outcome::OutOfScope(Reason::UnanalyzedCode),
             Self::Nested => Outcome::OutOfScope(Reason::NestedScriptDirectory),
         }
     }
@@ -46,7 +65,7 @@ impl ScriptOutcome {
         match self {
             Self::Inspected(review) => review.problem,
             Self::Skipped(problem) => Some(*problem),
-            Self::Unsupported | Self::Nested => None,
+            Self::Unsupported | Self::UnanalyzedCode | Self::Nested => None,
         }
     }
 }

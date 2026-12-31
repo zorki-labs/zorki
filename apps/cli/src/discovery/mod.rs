@@ -3,6 +3,7 @@ mod collector;
 mod configuration;
 mod links;
 mod locations;
+mod outside;
 mod packages;
 mod plan;
 mod registry;

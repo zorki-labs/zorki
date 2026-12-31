@@ -5,7 +5,7 @@ use zorki_core::evidence::{Evidence, Finding};
 use zorki_core::rules::{Confidence, Priority};
 use zorki_core::skill_package::{CapabilitySources, PackageReport};
 
-use super::{MANIFEST, ScriptPath, coverage::Reason};
+use super::{MANIFEST, SafePath, coverage::Reason};
 
 pub(super) struct Findings<'a>(pub(super) &'a [Finding]);
 
@@ -165,7 +165,7 @@ impl Serialize for CodeLocations<'_> {
             self.0
                 .code_observations()
                 .map(|observation| ScriptLocation {
-                    path: ScriptPath::new(observation.artifact),
+                    path: SafePath::script(observation.artifact),
                     first_line: observation.lines.first,
                     additional_lines: observation.lines.additional,
                 }),
@@ -176,7 +176,7 @@ impl Serialize for CodeLocations<'_> {
 #[derive(Debug, Serialize)]
 struct ScriptLocation<'a> {
     #[serde(flatten)]
-    path: ScriptPath<'a>,
+    path: SafePath<'a>,
     first_line: usize,
     additional_lines: usize,
 }

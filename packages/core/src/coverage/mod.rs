@@ -13,6 +13,8 @@ pub use ledger::{
 pub enum Coverage {
     /// All applicable inputs were checked within the selected scope.
     Complete,
+    /// Supported inputs were checked, and other possible code was left unread.
+    Limited,
     /// At least one applicable input was not checked completely.
     Partial,
 }
@@ -148,7 +150,9 @@ impl fmt::Display for Problem {
 pub enum CodeCoverage {
     /// At least one supported script was inspected and there were no gaps.
     Complete,
-    /// No supported script was available to inspect within the selected scope.
+    /// No requested check failed, and possible code was left unread.
+    Limited,
+    /// The selected scope had no supported script and no other possible code.
     NoSupportedScripts,
     /// At least one package input could not be fully inspected.
     Partial,
