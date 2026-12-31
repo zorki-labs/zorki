@@ -328,9 +328,10 @@ runner with no job secrets. See the [pilot setup](examples/gitlab-ci/README.md).
 
 ## Reporting vulnerabilities
 
-A private disclosure channel has yet to be announced. Keep suspected
-vulnerabilities out of public issues and pull requests. Prepare the affected
-version, a synthetic reproduction, the observed impact and any safe
-workaround. Use an established private maintainer contact if you have one.
-Keep configuration files, credentials, snapshots and personal paths out of
-reports.
+Email [pimenov.o@gmail.com](mailto:pimenov.o@gmail.com) to report suspected
+vulnerabilities privately. Keep suspected vulnerabilities out of public
+issues and pull requests.
+
+Include the affected version, a reproduction using synthetic inputs, the
+observed impact, and any safe workaround. Keep configuration files,
+credentials, snapshots, and personal paths out of the report.

@@ -146,8 +146,8 @@ permissions, Skill selection and execution.
 
 ## Browser build
 
-From the checkout, build the embedded interface with Node.js 22.12 or later
-and npm.
+From the checkout, build the embedded interface with npm and a supported
+Node.js version (22.12 or later in the 22.x series, or 24 and later).
 
 ```sh
 npm --prefix apps/web ci
