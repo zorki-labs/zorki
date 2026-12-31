@@ -96,12 +96,15 @@ ZORKI | Skill inspection
   Failed                   0
   Security findings        1
   Capability observations  2
+  Ambiguous candidates     0
   Coverage gaps            1
   Result                   Partial
 ```
 
 The adapter counts SKL findings and CAP observations independently. CAP
-counts categories per package. A capability describes static evidence, with
+counts categories per package. `Ambiguous candidates` counts categories whose
+only code match goes through a name that may have been reassigned. These are
+not included in the observations. A capability describes static evidence, with
 execution and data transfer unknown. A failed package contributes no counts
 and leaves available results from other packages visible.
 

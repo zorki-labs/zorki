@@ -84,10 +84,12 @@ Inspection creates no state or report files. See [local sharing guidance](../SEC
   complete coverage. An unreadable manifest prevents the inspection from
   starting. A readable manifest with an unusable body can coexist with
   complete script coverage.
-- `summary` carries body, script and directory counts, plus the lengths of
-  `findings` and `capabilities`. `scripts_incomplete` is included in
-  `scripts_inspected`. `scripts_skipped` counts script inputs skipped
-  before analysis. `unanalyzed_code` counts direct files that can
+- `summary` carries body, script and directory counts, plus the length of
+  `findings`. `observed_capabilities` counts the entries of `capabilities`
+  with text evidence or observed code. Entries whose only evidence is an
+  ambiguous code candidate are listed and not counted. `scripts_incomplete`
+  is included in `scripts_inspected`. `scripts_skipped` counts script inputs
+  that supplied no analysis result. `unanalyzed_code` counts direct files that can
   contain code and have no analyzer. `nested_directories` counts unread
   directories. `unsupported_entries` counts other resource files, which do
   not limit coverage. `code_outside_scripts` counts entries outside
@@ -97,16 +99,22 @@ Inspection creates no state or report files. See [local sharing guidance](../SEC
   reported entry counts.
 - `findings` carries SKL IDs, priority, confidence and one instruction
   reference per finding. Findings require a reviewed manifest body.
-  `capabilities` carries each observed category
-  once. Code can contribute separate file locations to one category.
+  `capabilities` carries each category with an observation or an ambiguous
+  candidate once. Code can contribute separate file locations to one category.
   Same-name Skill comparisons and metadata warnings stay outside this format.
 - `text.state` distinguishes `unknown`, `absent`, `example_only`,
   `direct` and `direct_and_example`. An unknown state carries the
   corresponding manifest reason. Direct and example locations are separate.
   Both require a reviewed manifest body and `summary.bodies_reviewed` of 1.
-  `code.state` is `observed`, `absent`, `no_supported_scripts` or
-  `unknown`. Limited coverage without a match is `unknown`. Only `observed` carries code locations. An operation observed
-  during partial analysis keeps its coordinates. A category missing from
+  `code.state` is `observed`, `ambiguous`, `absent`, `no_supported_scripts`
+  or `unknown`. `ambiguous` means that a call matched through a tracked name
+  that may have been reassigned before it, for example by an `except` block.
+  It confirms neither the operation nor its absence. An observation of the
+  same capability anywhere in the inspected scripts takes precedence, and
+  only its locations are listed. Incomplete analysis alone never yields
+  `ambiguous`. Limited or partial coverage without a match is `unknown`.
+  Only `observed` and `ambiguous` carry code locations. A match found during
+  partial analysis keeps its coordinates. A category missing from
   the array provides no evidence about whether that operation was possible.
 - A location has a one-based `first_line` and `additional_lines`, the
   count of other matching physical lines. Locations have no columns or
@@ -120,14 +128,27 @@ Inspection creates no state or report files. See [local sharing guidance](../SEC
 | `manifest` | `SKILL.md` | Input codes below, `unclosed_frontmatter`, `invalid_utf8`, `not_reviewed`, `manifest_capabilities_not_checked` |
 | `scripts_directory` | The package's optional direct-script directory | Input codes below, `manifest_unavailable` |
 | `package` | Safe package-relative path outside `scripts/`, null for a withheld label, or no path for an unfinished listing | `outside_scripts`, `link`, `not_listed`, or an input code below |
-| `script` | Safe direct-script label or null | Input codes below, `unsupported_encoding`, `binary`, `syntax`, `analyzer_limit`, `no_analyzer`, `nested_directory` |
+| `script` | Safe direct-script label or null | Determined by the state, as listed below |
 
 Input codes are `not_checked`, `missing`, `link`, `unsafe_entry`,
 `unreadable`, `unavailable`, `file_limit`, `byte_limit` and `entry_limit`.
-A script gap adds a state of `skipped` or `incomplete`. A state of
-`out_of_scope` names an unread entry with the reason `no_analyzer` or
-`nested_directory`. These entries limit coverage and never make it partial. A directory gap
-does not carry a file path.
+A directory gap does not carry a file path. The state of a script gap
+determines its possible reasons.
+
+| Script gap state | Reason | Meaning |
+|---|---|---|
+| `skipped` | Input code | The file was not read completely |
+| `skipped` | `unsupported_encoding`, `binary` | The file is not supported text |
+| `skipped` | `analyzer_timeout` | Reserved for an emergency time limit. Evidence from the file is discarded |
+| `incomplete` | `malformed_syntax` | The text cannot be complete, valid source, for example because a string is not closed |
+| `incomplete` | `unsupported_syntax` | Analysis stopped at a construct the analyzer does not interpret. The rest of the file was not checked for errors |
+| `incomplete` | `analyzer_limit` | Analysis stopped at a fixed token or nesting limit |
+| `out_of_scope` | `no_analyzer`, `nested_directory` | An unread entry that limits coverage and never makes it partial |
+
+An `incomplete` script keeps the evidence found before analysis stopped. A
+`skipped` script supplies none. The current analyzers use only fixed limits
+that give the same result on every machine, so no released producer emits
+`analyzer_timeout`. Consumers should accept it as a skipped script.
 
 A `package` gap with the state `out_of_scope` identifies possible code by
 name. Zorki did not open it. `outside_scripts` is a file, `link` is an entry
@@ -137,7 +158,7 @@ coverage. One `package` gap with the state `incomplete` and no path means
 that the listing did not finish. Coverage is then partial. Its reason can
 also be `depth_limit` or `path_limit`. The listed paths total at most 1 MiB,
 so these gaps add less than 3 MiB to a report. A script path repeats for
-each observed capability. A complete report stays below 24 MiB, which is the
+each matched capability. A complete report stays below 24 MiB, which is the
 limit of the CI adapter. An open path appears in at most one gap. An unread or
 skipped path never carries code evidence. The current CLI assesses manifest capabilities.
 The export also projects `manifest_capabilities_not_checked` when given a

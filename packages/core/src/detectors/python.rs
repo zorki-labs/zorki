@@ -2,15 +2,16 @@ mod bindings;
 mod lexer;
 
 use self::bindings::{
-    Binding, Bindings, ScopeKind, generator_argument, generator_body, imported,
+    Binding, Bindings, Bound, Compound, ScopeKind, generator_argument, generator_body, imported,
     mask_assignment_expressions, mask_function_locals, mask_iteration_targets, mask_lambda_locals,
     mask_parameters, may_consume_generator, resolve, unpacked_generator,
 };
 use self::lexer::{
-    ComprehensionClause, Kind, Token, argument_end, check_encoding, comma_separated,
-    comprehension_clauses, comprehension_for, contents, definition_separator, expression_end,
-    for_statement_parts, indentation, is_call, is_empty_iterable_literal, is_iterable_unpacking,
-    is_keyword_argument, kind, lambda_bounds, lex, literal, simple_assignment, statement_end,
+    ComprehensionClause, Kind, Token, argument_end, check_encoding, clause_separator,
+    comma_separated, comprehension_clauses, comprehension_for, contents, definition_separator,
+    expression_end, for_statement_parts, indentation, is_call, is_empty_iterable_literal,
+    is_iterable_unpacking, is_keyword_argument, kind, lambda_bounds, lex, literal,
+    simple_assignment, statement_end,
 };
 use crate::base::Language;
 use crate::coverage::Problem;
@@ -57,25 +58,29 @@ fn writes(tokens: &[Token<'_>], open: usize, mode_position: usize) -> bool {
     false
 }
 
-fn install_args(tokens: &[Token<'_>], open: usize, names: &Bindings<'_>) -> bool {
+/// Whether a literal argument list installs dependencies, and whether that is certain.
+fn install_args(tokens: &[Token<'_>], open: usize, names: &Bindings<'_>) -> Option<bool> {
     let list = open + 1;
     if !matches!(kind(tokens, list), Some(Kind::Symbol(b'[' | b'(')))
         || contents(tokens, list).is_none()
     {
-        return false;
+        return None;
     }
     let end = tokens[list].close;
     let mut command = [""; 4];
     let mut count = 0;
+    let mut certain = true;
     let mut i = list + 1;
     while i < end && count < command.len() {
         let next = argument_end(tokens, i, end);
         if let Some(value) = literal(&tokens[i..next]) {
             command[count] = value;
         } else if count == 0
-            && matches!(resolve(tokens, i, names),
-            (Some(Binding::PythonExecutable), stop) if stop == next)
+            && let (Some(bound), stop) = resolve(tokens, i, names)
+            && matches!(bound.binding, Binding::PythonExecutable)
+            && stop == next
         {
+            certain = bound.certain;
             command[count] = "python";
         } else {
             break;
@@ -83,22 +88,31 @@ fn install_args(tokens: &[Token<'_>], open: usize, names: &Bindings<'_>) -> bool
         count += 1;
         i = next + 1;
     }
-    installs(&command[..count])
+    installs(&command[..count]).then_some(certain)
 }
 
-fn observe(
-    tokens: &[Token<'_>],
-    index: usize,
-    names: &Bindings<'_>,
-    evidence: &mut Vec<(usize, Capability)>,
-) {
+/// A recognized operation. An uncertain name leaves only a candidate.
+struct Match {
+    line: usize,
+    capability: Capability,
+    certain: bool,
+}
+
+fn observe(tokens: &[Token<'_>], index: usize, names: &Bindings<'_>, evidence: &mut Vec<Match>) {
     use Binding::*;
-    let (binding, open) = resolve(tokens, index, names);
-    let Some(binding) = binding else {
+    let (bound, open) = resolve(tokens, index, names);
+    let Some(Bound { binding, certain }) = bound else {
         return;
     };
     let line = tokens[index].line;
-    let mut record = |capability| evidence.push((line, capability));
+    let mut record_as = |capability, certain| {
+        evidence.push(Match {
+            line,
+            capability,
+            certain,
+        });
+    };
+    let mut record = |capability| record_as(capability, certain);
     if matches!(binding, Environment)
         && kind(tokens, open) == Some(Kind::Symbol(b'['))
         && contents(tokens, open)
@@ -115,8 +129,10 @@ fn observe(
         Network => record(Capability::NetworkAccess),
         Process | System => {
             record(Capability::ProgramExecution);
-            if matches!(binding, Process) && install_args(tokens, open, names) {
-                record(Capability::DependencyInstallation);
+            if matches!(binding, Process)
+                && let Some(interpreter) = install_args(tokens, open, names)
+            {
+                record_as(Capability::DependencyInstallation, certain && interpreter);
             }
         }
         GetEnv
@@ -147,14 +163,14 @@ fn observe_range<'a>(
     tokens: &[Token<'a>],
     mut start: usize,
     names: &mut Bindings<'a>,
-    evidence: &mut Vec<(usize, Capability)>,
+    evidence: &mut Vec<Match>,
     problem: &mut Option<Problem>,
 ) {
     while start < tokens.len() {
         let (end, conditional) = expression_end(tokens, start);
         let mut scan = |names: &mut Bindings<'a>| {
             if let Some((condition, alternate)) = conditional {
-                if names.branch_depth() >= MAX_NESTING {
+                if names.alternative_depth() >= MAX_NESTING {
                     *problem = Some(Problem::Budget);
                     mask_assignment_expressions(tokens, start, end, names);
                 } else {
@@ -188,7 +204,7 @@ fn observe_conditional<'a>(
     condition: usize,
     alternate: usize,
     names: &mut Bindings<'a>,
-    evidence: &mut Vec<(usize, Capability)>,
+    evidence: &mut Vec<Match>,
     problem: &mut Option<Problem>,
 ) {
     let target = start
@@ -209,18 +225,13 @@ fn observe_conditional<'a>(
         evidence,
         problem,
     );
-    let consequent_writes = names.in_branch(|names| {
-        observe_linear(&tokens[..condition], consequent, names, evidence, problem);
-    });
-    let alternate_writes = names.in_branch(|names| {
-        observe_range(tokens, alternate + 1, names, evidence, problem);
-    });
-    for name in consequent_writes
-        .into_iter()
-        .chain(alternate_writes)
-        .chain(assignment)
-    {
-        names.forget(name);
+    names.begin_alternatives(true);
+    observe_linear(&tokens[..condition], consequent, names, evidence, problem);
+    names.next_path();
+    observe_range(tokens, alternate + 1, names, evidence, problem);
+    names.end_alternatives();
+    if let Some(name) = assignment {
+        names.rebind(name);
     }
 }
 
@@ -229,13 +240,13 @@ fn observe_comprehension<'a>(
     open: usize,
     first_for: usize,
     names: &mut Bindings<'a>,
-    evidence: &mut Vec<(usize, Capability)>,
+    evidence: &mut Vec<Match>,
     problem: &mut Option<Problem>,
 ) {
     let deferred =
         tokens[open].kind == Kind::Symbol(b'(') && !may_consume_generator(tokens, open, names);
     let Some(clauses) = comprehension_clauses(tokens, first_for, tokens.len()) else {
-        problem.get_or_insert(Problem::Syntax);
+        problem.get_or_insert(Problem::MalformedSyntax);
         return;
     };
     if let Some(ComprehensionClause::For { iterable, .. }) = clauses.first() {
@@ -255,7 +266,7 @@ fn observe_comprehension<'a>(
     };
     if deferred {
         // Inspect the body for evidence without applying the effects of iteration.
-        names.in_branch(scan);
+        names.isolated(scan);
     } else {
         scan(names);
     }
@@ -267,12 +278,12 @@ fn observe_comprehension_body<'a>(
     first_for: usize,
     clauses: &[ComprehensionClause],
     names: &mut Bindings<'a>,
-    evidence: &mut Vec<(usize, Capability)>,
+    evidence: &mut Vec<Match>,
     problem: &mut Option<Problem>,
 ) {
     let body_end =
         first_for - usize::from(kind(tokens, first_for - 1) == Some(Kind::Name("async")));
-    if let Err(issue) = names.in_expression_scope(ScopeKind::Comprehension, |names| {
+    let mut scan = |names: &mut Bindings<'a>| {
         // All iteration targets are local, including targets from later clauses.
         for clause in clauses {
             if let ComprehensionClause::For { target, .. } = clause {
@@ -311,7 +322,13 @@ fn observe_comprehension_body<'a>(
             }
         }
         observe_range(&tokens[..body_end], open + 1, names, evidence, problem);
-    }) {
+    };
+    // The iterable can be empty, so an assignment in the body might not run.
+    let mut limit = Ok(());
+    names.optionally(|names| {
+        limit = names.in_expression_scope(ScopeKind::Comprehension, &mut scan);
+    });
+    if let Err(issue) = limit {
         *problem = Some(issue);
     }
 }
@@ -320,14 +337,14 @@ fn observe_generator_iteration<'a>(
     tokens: &[Token<'a>],
     body: std::ops::Range<usize>,
     names: &mut Bindings<'a>,
-    evidence: &mut Vec<(usize, Capability)>,
+    evidence: &mut Vec<Match>,
     problem: &mut Option<Problem>,
 ) {
     let Some(first_for) = comprehension_for(tokens, body.start, body.end) else {
         return;
     };
     let Some(clauses) = comprehension_clauses(tokens, first_for, body.end) else {
-        problem.get_or_insert(Problem::Syntax);
+        problem.get_or_insert(Problem::MalformedSyntax);
         return;
     };
     observe_comprehension_body(
@@ -345,11 +362,12 @@ fn observe_linear<'a>(
     tokens: &[Token<'a>],
     start: usize,
     names: &mut Bindings<'a>,
-    evidence: &mut Vec<(usize, Capability)>,
+    evidence: &mut Vec<Match>,
     problem: &mut Option<Problem>,
 ) {
     let mut index = start;
     let mut assignment = None;
+    let mut short_circuit = None;
     while index < tokens.len() {
         let close = tokens[index].close;
         match tokens[index].kind {
@@ -369,10 +387,19 @@ fn observe_linear<'a>(
                         *problem = Some(issue);
                     }
                 } else {
-                    problem.get_or_insert(Problem::Syntax);
+                    problem.get_or_insert(Problem::MalformedSyntax);
                 }
                 index = end;
                 continue;
+            }
+            Kind::Name(operator @ ("and" | "or")) => {
+                // The operands after the first one might not run.
+                if (short_circuit, operator) == (Some("and"), "or") {
+                    names.next_path();
+                } else if short_circuit.is_none() {
+                    names.begin_alternatives(false);
+                }
+                short_circuit = Some(operator);
             }
             Kind::Name(name) if kind(tokens, index + 1) == Some(Kind::Walrus) => {
                 // Keep the old binding available while scanning the assigned expression.
@@ -413,8 +440,11 @@ fn observe_linear<'a>(
         }
         index += 1;
     }
+    if short_circuit.is_some() {
+        names.end_alternatives();
+    }
     if let Some(name) = assignment {
-        names.forget(name);
+        names.rebind(name);
     }
 }
 
@@ -423,7 +453,7 @@ fn observe_call_arguments<'a>(
     start: usize,
     may_consume: bool,
     names: &mut Bindings<'a>,
-    evidence: &mut Vec<(usize, Capability)>,
+    evidence: &mut Vec<Match>,
     problem: &mut Option<Problem>,
 ) {
     let arguments = || comma_separated(tokens, start, tokens.len());
@@ -473,68 +503,126 @@ fn observe_call_arguments<'a>(
         observe_generator_iteration(tokens, body, names, evidence, problem);
     }
     // A callee can consume these generators in any order after evaluating its arguments.
-    let mut writes = Vec::new();
-    for body in generator_arguments {
-        writes.extend(names.in_branch(|names| {
+    names.optionally(|names| {
+        for body in generator_arguments {
             observe_generator_iteration(tokens, body, names, evidence, problem);
-        }));
-    }
-    for name in writes {
-        names.forget(name);
-    }
+            names.next_path();
+        }
+    });
 }
 
-enum LoopSuite {
-    Absent,
-    Empty,
-    Observed,
+/// Scan the header of a compound statement and begin its suite. Returns whether
+/// the suite can run.
+fn observe_clause<'a>(
+    header: &[Token<'a>],
+    start: usize,
+    keyword: usize,
+    indent: usize,
+    names: &mut Bindings<'a>,
+    evidence: &mut Vec<Match>,
+    problem: &mut Option<Problem>,
+) -> Result<bool, Problem> {
+    let word = match kind(header, keyword) {
+        Some(Kind::Name(word)) => word,
+        _ => "",
+    };
+    let colon = header.len() - 1;
+    match word {
+        "elif" | "except" | "case" => {
+            let statement = continued(word)[0];
+            if !names.next_suite(statement, indent) {
+                names.begin_suite(statement, indent)?;
+            }
+            observe_range(header, start, names, evidence, problem);
+            names.commit_condition();
+            if word == "case"
+                && matches!(&header[keyword + 1..colon], [token] if token.kind == Kind::Name("_"))
+            {
+                names.set_exhaustive();
+            }
+        }
+        "else" => {
+            if names.next_suite(Compound::If, indent) {
+                names.set_exhaustive();
+            } else if !names.begin_try_else(indent) {
+                names.begin_suite(Compound::Loop, indent)?;
+            }
+        }
+        "finally" => names.begin_finally(indent),
+        "for" => return observe_for_statement(header, keyword, indent, names, evidence, problem),
+        _ => {
+            observe_range(header, start, names, evidence, problem);
+            match word {
+                "if" => names.begin_suite(Compound::If, indent)?,
+                "while" => names.begin_suite(Compound::Loop, indent)?,
+                "try" => names.begin_suite(Compound::Try, indent)?,
+                // The suite of `with` runs whenever it is reached.
+                _ => {}
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// Statements that a clause at the same indentation can continue.
+fn continued(clause: &str) -> &'static [Compound] {
+    match clause {
+        "elif" => &[Compound::If],
+        "else" => &[Compound::If, Compound::Try],
+        "except" | "finally" => &[Compound::Try],
+        "case" => &[Compound::Match],
+        _ => &[],
+    }
 }
 
 fn observe_for_statement<'a>(
-    tokens: &[Token<'a>],
-    start: usize,
+    header: &[Token<'a>],
+    keyword: usize,
+    indent: usize,
     names: &mut Bindings<'a>,
-    evidence: &mut Vec<(usize, Capability)>,
+    evidence: &mut Vec<Match>,
     problem: &mut Option<Problem>,
-) -> LoopSuite {
-    let Some((target, iterable)) = for_statement_parts(tokens, start) else {
-        return LoopSuite::Absent;
+) -> Result<bool, Problem> {
+    let Some((target, iterable)) = for_statement_parts(header, keyword) else {
+        observe_range(header, keyword, names, evidence, problem);
+        names.begin_suite(Compound::Loop, indent)?;
+        return Ok(true);
     };
     let mut scan = |names: &mut Bindings<'a>| {
         observe_range(
-            &tokens[..iterable.end],
+            &header[..iterable.end],
             iterable.start,
             names,
             evidence,
             problem,
         );
     };
-    if let Some(body) = generator_body(tokens, iterable.start, iterable.end) {
+    if let Some(body) = generator_body(header, iterable.start, iterable.end) {
         names.with_deferred_generator(body.start - 1, scan);
-        if let Some(first_for) = comprehension_for(tokens, body.start, body.end)
-            && let Some(clauses) = comprehension_clauses(tokens, first_for, body.end)
+        if let Some(first_for) = comprehension_for(header, body.start, body.end)
+            && let Some(clauses) = comprehension_clauses(header, first_for, body.end)
             && let Some(ComprehensionClause::For { iterable, .. }) = clauses.first()
-            && is_empty_iterable_literal(tokens, iterable.clone())
+            && is_empty_iterable_literal(header, iterable.clone())
         {
-            return LoopSuite::Empty;
+            return Ok(false);
         }
-        observe_generator_iteration(tokens, body, names, evidence, problem);
+        observe_generator_iteration(header, body, names, evidence, problem);
     } else {
         scan(names);
-        if is_empty_iterable_literal(tokens, iterable.clone()) {
-            return LoopSuite::Empty;
+        if is_empty_iterable_literal(header, iterable.clone()) {
+            return Ok(false);
         }
     }
+    names.begin_suite(Compound::Loop, indent)?;
     observe_range(
-        &tokens[..target.end],
+        &header[..target.end],
         target.start,
         names,
         evidence,
         problem,
     );
-    mask_iteration_targets(tokens, target, names);
-    observe_range(tokens, iterable.end + 1, names, evidence, problem);
-    LoopSuite::Observed
+    mask_iteration_targets(header, target, names);
+    Ok(true)
 }
 
 pub(crate) fn inspect(text: &str) -> Result<ScriptReview, Problem> {
@@ -559,7 +647,11 @@ pub(crate) fn inspect(text: &str) -> Result<ScriptReview, Problem> {
             let line = tokens[start].line;
             indent = indentation(lines.nth(line - physical_line - 1).unwrap_or_default());
             physical_line = line;
-            names.dedent(indent);
+            let clause = match kind(&tokens, start) {
+                Some(Kind::Name(word)) if clause_separator(&tokens[..end], start).is_some() => word,
+                _ => "",
+            };
+            names.dedent(indent, continued(clause));
             if empty_loop.is_some_and(|loop_indent| indent <= loop_indent) {
                 empty_loop = None;
             }
@@ -577,7 +669,7 @@ pub(crate) fn inspect(text: &str) -> Result<ScriptReview, Problem> {
                 (kind(statement, keyword), kind(statement, keyword + 1))
             {
                 let Some(colon) = definition_separator(statement, keyword + 2, end) else {
-                    problem = Some(Problem::Syntax);
+                    problem = Some(Problem::MalformedSyntax);
                     break;
                 };
                 let class = declaration == "class";
@@ -623,14 +715,36 @@ pub(crate) fn inspect(text: &str) -> Result<ScriptReview, Problem> {
                     start = colon + 1;
                     continue;
                 }
+            } else if let Some(colon) = clause_separator(statement, keyword) {
+                match observe_clause(
+                    &statement[..=colon],
+                    start,
+                    keyword,
+                    indent,
+                    &mut names,
+                    &mut observations,
+                    &mut problem,
+                ) {
+                    Err(issue) => {
+                        problem = Some(issue);
+                        break;
+                    }
+                    Ok(false) => empty_loop = Some(indent),
+                    Ok(true) if colon + 1 < end => {
+                        new_line = false;
+                        start = colon + 1;
+                        continue;
+                    }
+                    Ok(true) => {}
+                }
             } else {
                 let assignment = simple_assignment(statement, start).map(|name| {
                     // The constructor is selected before its arguments can rebind names.
-                    let (binding, open) = resolve(statement, start + 2, &names);
+                    let (bound, open) = resolve(statement, start + 2, &names);
                     let instance = if kind(statement, open) == Some(Kind::Symbol(b'('))
                         && statement[open].close + 1 == end
                     {
-                        binding.and_then(Binding::instance)
+                        bound.and_then(Bound::instance)
                     } else {
                         None
                     };
@@ -641,23 +755,13 @@ pub(crate) fn inspect(text: &str) -> Result<ScriptReview, Problem> {
                 } else {
                     start
                 };
-                match observe_for_statement(
+                observe_range(
                     statement,
-                    keyword,
+                    value_start,
                     &mut names,
                     &mut observations,
                     &mut problem,
-                ) {
-                    LoopSuite::Absent => observe_range(
-                        statement,
-                        value_start,
-                        &mut names,
-                        &mut observations,
-                        &mut problem,
-                    ),
-                    LoopSuite::Empty => empty_loop = Some(indent),
-                    LoopSuite::Observed => {}
-                }
+                );
                 if let Some((name, instance)) = assignment {
                     names.set(name, instance);
                 }
@@ -667,10 +771,14 @@ pub(crate) fn inspect(text: &str) -> Result<ScriptReview, Problem> {
         start = end + 1;
     }
     // Conditional evaluation can visit lines out of source order.
-    observations.sort_unstable_by_key(|&(line, _)| line);
+    observations.sort_unstable_by_key(|item| item.line);
     let mut evidence = ScriptEvidence::default();
-    for (line, capability) in observations {
-        evidence.record(capability, line);
+    for item in observations {
+        if item.certain {
+            evidence.record(item.capability, item.line);
+        } else {
+            evidence.record_candidate(item.capability, item.line);
+        }
     }
     Ok(evidence.finish(Language::Python, problem))
 }

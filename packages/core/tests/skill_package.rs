@@ -1,6 +1,6 @@
 use zorki_core::coverage::Problem;
-use zorki_core::evidence::Capability;
 use zorki_core::evidence::Language;
+use zorki_core::evidence::{Capability, CodeEvidence};
 use zorki_core::skill_package::inspect;
 
 use Capability::*;
@@ -586,7 +586,7 @@ requests.get("synthetic")
 fn python_keeps_imports_after_a_provably_empty_loop() {
     for iterable in ["()", "[ ]", "({})", "''", "(item for item in ())"] {
         let source = format!(
-            "import requests\nfor requests in {iterable}:\n    (requests := {{}})\n    requests.get('synthetic')\n+             else:\n    requests.get('synthetic')\nrequests.get('synthetic')\n"
+            "import requests\nfor requests in {iterable}:\n    (requests := {{}})\n    requests.get('synthetic')\nelse:\n    requests.get('synthetic')\nrequests.get('synthetic')\n"
         );
         let report = inspect(Python, source.as_bytes()).unwrap();
         assert_eq!(report.problem, None, "{iterable}");
@@ -758,6 +758,476 @@ fn python_retains_constructor_results_when_an_argument_rebinds_the_constructor()
     }
 }
 
+fn ambiguous(language: Language, source: &str) -> Vec<(Capability, usize)> {
+    let report = inspect(language, source.as_bytes()).unwrap();
+    assert_eq!(report.problem, None, "{source}");
+    assert!(report.evidence.is_empty(), "{source}");
+    report
+        .ambiguous
+        .iter()
+        .map(|item| (item.capability, item.lines.first))
+        .collect()
+}
+
+#[test]
+fn python_reports_candidates_when_a_tracked_name_may_have_been_reassigned() {
+    for statement in [
+        "if flag:\n    requests = {}",
+        "if flag: requests = {}",
+        "if flag:\n    requests = {}\nelif other:\n    requests = {}",
+        "if flag:\n    pass\nelse:\n    requests = {}",
+        "if flag:\n    if other:\n        requests = {}\n    else:\n        requests = {}",
+        "if flag:\n    def requests(): pass",
+        "if flag:\n    from local import requests",
+        "try:\n    import requests\nexcept ImportError:\n    requests = None",
+        "try:\n    load()\nexcept ValueError:\n    requests = None\nfinally:\n    close()",
+        "try:\n    requests = {}\nfinally:\n    pass",
+        "if flag:\n    import requests\nelse:\n    requests = {}",
+        "if flag:\n    pass\nelif (requests := {}):\n    pass",
+        "for row in rows:\n    requests = row",
+        "for requests in rows:\n    pass",
+        "while ready():\n    requests = {}",
+        "match value:\n    case 1:\n        requests = {}\n    case 2:\n        requests = {}",
+        "flag and (requests := {})",
+        "(requests := {}) if flag else None",
+        "if flag or (requests := {}): pass",
+        "[(requests := {}) for row in rows]",
+        "list((requests := {}) for row in rows)",
+    ] {
+        let source = format!("import requests\n{statement}\nrequests.get('synthetic')\n");
+        let line = source.lines().count();
+        assert_eq!(
+            ambiguous(Python, &source),
+            [(NetworkAccess, line)],
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn python_does_not_report_candidates_for_names_that_are_always_reassigned() {
+    for statement in [
+        "requests = {}",
+        "(requests := {})",
+        "with context: requests = {}",
+        "if flag:\n    requests = {}\nelif other:\n    requests = {}\nelse:\n    requests = {}",
+        "if (requests := {}): pass",
+        "(requests := {}) if flag else (requests := [])",
+        "try:\n    requests = {}\nexcept ValueError:\n    requests = []",
+        "match value:\n    case 1:\n        requests = {}\n    case _:\n        requests = {}",
+        "if flag:\n    requests = {}\nrequests = {}",
+        "callback = lambda requests: requests.get('synthetic')\nrequests = {}",
+        "def render(flag):\n    if flag:\n        requests = {}\n    requests.get('synthetic')\nrequests = {}",
+    ] {
+        let source = format!("import requests\n{statement}\nrequests.get('synthetic')\n");
+        assert_eq!(ambiguous(Python, &source), [], "{source}");
+    }
+}
+
+#[test]
+fn python_starts_each_alternative_with_the_bindings_before_the_statement() {
+    for (source, observed, candidate) in [
+        (
+            "import requests\nif flag:\n    requests = {}\nelse:\n    requests.get('synthetic')\n",
+            Some(5),
+            None,
+        ),
+        (
+            "import requests\nif flag:\n    requests = {}\n    requests.get('synthetic')\n",
+            None,
+            None,
+        ),
+        (
+            "import requests\nif flag:\n    pass\nelif (requests := {}):\n    pass\nelse:\n    requests.get('synthetic')\n",
+            None,
+            None,
+        ),
+        (
+            "import requests\ntry:\n    requests = {}\nexcept ValueError:\n    requests.get('synthetic')\n",
+            None,
+            Some(5),
+        ),
+        (
+            "import requests\nif flag:\n    requests = {}\nimport requests\nrequests.get('synthetic')\n",
+            Some(5),
+            None,
+        ),
+        (
+            "requests = None\ntry:\n    import requests\nexcept ImportError:\n    pass\nrequests.get('synthetic')\n",
+            Some(6),
+            None,
+        ),
+    ] {
+        let report = inspect(Python, source.as_bytes()).unwrap();
+        assert_eq!(report.problem, None, "{source}");
+        let first = |evidence: &[CodeEvidence]| evidence.first().map(|item| item.lines.first);
+        assert_eq!(first(&report.evidence), observed, "{source}");
+        assert_eq!(first(&report.ambiguous), candidate, "{source}");
+    }
+}
+
+#[test]
+fn python_imports_do_not_affect_the_other_alternatives() {
+    let call = "client.get('synthetic')";
+    for (statement, result) in [
+        (
+            format!("if flag:\n    import requests as client\nelse:\n    {call}"),
+            "none",
+        ),
+        (
+            format!("if flag:\n    import requests as client\nelif {call}:\n    pass"),
+            "none",
+        ),
+        (
+            format!(
+                "if flag:\n    if other:\n        import requests as client\nelse:\n    {call}"
+            ),
+            "none",
+        ),
+        (
+            format!(
+                "match flag:\n    case 1:\n        import requests as client\n    case _:\n        {call}"
+            ),
+            "none",
+        ),
+        (
+            format!(
+                "try:\n    load()\nexcept OSError:\n    import requests as client\nexcept ValueError:\n    {call}"
+            ),
+            "none",
+        ),
+        // The exception can follow the import.
+        (
+            format!("try:\n    import requests as client\nexcept ImportError:\n    {call}"),
+            "ambiguous",
+        ),
+        (
+            format!(
+                "try:\n    import requests as client\n    load()\n    client = {{}}\nexcept ValueError:\n    {call}"
+            ),
+            "ambiguous",
+        ),
+        (
+            format!(
+                "try:\n    import requests as client\n    load()\n    client = {{}}\nexcept ValueError:\n    pass\n{call}"
+            ),
+            "ambiguous",
+        ),
+        (
+            format!(
+                "try:\n    import requests as client\n    load()\n    client = {{}}\nexcept ValueError:\n    client = {{}}\n{call}"
+            ),
+            "none",
+        ),
+        (
+            format!(
+                "try:\n    load()\nexcept ValueError:\n    import requests as client\n    load()\n    client = {{}}\nfinally:\n    {call}"
+            ),
+            "ambiguous",
+        ),
+        (
+            format!(
+                "try:\n    import requests as client\n    load()\n    client = {{}}\nfinally:\n    {call}"
+            ),
+            "ambiguous",
+        ),
+        (
+            format!("if flag:\n    import requests as client\nelse:\n    client = {{}}\n{call}"),
+            "ambiguous",
+        ),
+        // A recognized import still establishes the name after the statement.
+        (
+            format!("if flag:\n    import requests as client\n{call}"),
+            "observed",
+        ),
+        (
+            format!("if flag:\n    import requests as client\nelse:\n    pass\n{call}"),
+            "observed",
+        ),
+    ] {
+        let source = format!("client = {{}}\n{statement}\n");
+        let report = inspect(Python, source.as_bytes()).unwrap();
+        assert_eq!(report.problem, None, "{source}");
+        assert_eq!(
+            report.evidence.len(),
+            usize::from(result == "observed"),
+            "{source}"
+        );
+        assert_eq!(
+            report.ambiguous.len(),
+            usize::from(result == "ambiguous"),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn python_else_suites_continue_a_completed_try_suite() {
+    let call = "client.get('synthetic')";
+    let handler = "except ValueError:\n    pass";
+    for (source, result) in [
+        (
+            format!(
+                "client = {{}}\ntry:\n    import requests as client\n{handler}\nelse:\n    {call}"
+            ),
+            "observed",
+        ),
+        (
+            format!(
+                "import requests as client\ntry:\n    client = {{}}\n{handler}\nelse:\n    {call}"
+            ),
+            "none",
+        ),
+        // A handler and its condition do not run before the suite.
+        (
+            format!(
+                "import requests as client\ntry:\n    load()\nexcept ValueError:\n    client = {{}}\nelse:\n    {call}"
+            ),
+            "observed",
+        ),
+        (
+            format!(
+                "import requests as client\ntry:\n    load()\nexcept (client := ValueError):\n    pass\nelse:\n    {call}"
+            ),
+            "observed",
+        ),
+        // The suite replaces the result of the `try` suite.
+        (
+            format!(
+                "try:\n    import requests as client\nexcept ValueError:\n    client = {{}}\nelse:\n    client = {{}}\n{call}"
+            ),
+            "none",
+        ),
+        (
+            format!(
+                "try:\n    import requests as client\nexcept ValueError:\n    client = {{}}\nelse:\n    pass\n{call}"
+            ),
+            "ambiguous",
+        ),
+        (
+            format!(
+                "import requests as client\ntry:\n    load()\n{handler}\nelse:\n    client = {{}}\n{call}"
+            ),
+            "ambiguous",
+        ),
+        (
+            format!(
+                "client = {{}}\ntry:\n    load()\n{handler}\nelse:\n    import requests as client\n    load()\n    client = {{}}\nfinally:\n    {call}"
+            ),
+            "ambiguous",
+        ),
+    ] {
+        let report = inspect(Python, source.as_bytes()).unwrap();
+        assert_eq!(report.problem, None, "{source}");
+        let counts = (report.evidence.len(), report.ambiguous.len());
+        let expected = (
+            usize::from(result == "observed"),
+            usize::from(result == "ambiguous"),
+        );
+        assert_eq!(counts, expected, "{source}");
+    }
+}
+
+#[test]
+fn python_submodule_imports_do_not_affect_the_other_alternatives() {
+    let call = "api = http.client.HTTPConnection('example.invalid')\n    api.request('GET', '/')";
+    for (statement, observed) in [
+        (
+            format!("if flag:\n    import http.client\nelse:\n    {call}"),
+            false,
+        ),
+        (
+            format!("if flag:\n    from http.client import HTTPSConnection\nelse:\n    {call}"),
+            false,
+        ),
+        (
+            format!("if flag:\n    from http import client\nelif other:\n    {call}"),
+            false,
+        ),
+        (
+            format!("match flag:\n    case 1:\n        import http.client\nif flag:\n    {call}"),
+            true,
+        ),
+        (
+            format!(
+                "try:\n    import http.client\nexcept ImportError:\n    pass\nelse:\n    {call}"
+            ),
+            true,
+        ),
+        (format!("import http.client\nif flag:\n    {call}"), true),
+        (format!("import http.client\ndef send():\n    {call}"), true),
+        (
+            format!("def load():\n    import http.client\ndef send():\n    {call}"),
+            false,
+        ),
+    ] {
+        let source = format!("import http\n{statement}\n");
+        let report = inspect(Python, source.as_bytes()).unwrap();
+        assert_eq!(report.problem, None, "{source}");
+        assert_eq!(report.evidence.len(), usize::from(observed), "{source}");
+        assert_eq!(report.ambiguous, [], "{source}");
+    }
+}
+
+#[test]
+fn python_finally_suites_account_for_an_interrupted_try_suite() {
+    let source = "import requests\ntry:\n    load()\n    requests = {}\nfinally:\n    requests.get('synthetic')\n";
+    assert_eq!(ambiguous(Python, source), [(NetworkAccess, 6)]);
+}
+
+#[test]
+fn python_candidates_follow_builtins_members_and_constructed_objects() {
+    for (source, expected) in [
+        (
+            "if flag:\n    open = helper\nopen('report.txt', 'w')\n",
+            vec![(FileWrites, 3)],
+        ),
+        ("if flag:\n    open = helper\nopen('report.txt')\n", vec![]),
+        (
+            "from pathlib import Path\nif flag:\n    Path = helper\npath = Path('report.txt')\npath.write_text('synthetic')\n",
+            vec![(FileWrites, 5)],
+        ),
+        (
+            "import http.client\nif flag:\n    http = helper\nclient = http.client.HTTPConnection('service.invalid')\nclient.request('GET', '/')\n",
+            vec![(NetworkAccess, 5)],
+        ),
+        (
+            "import os\nif flag:\n    os = helper\nos.environ['SYNTHETIC_TOKEN']\nos.environ['LANG']\n",
+            vec![(CredentialReferences, 4)],
+        ),
+        (
+            "import requests\ndef render(flag):\n    global requests\n    if flag:\n        requests = {}\n    requests.get('synthetic')\n",
+            vec![(NetworkAccess, 6)],
+        ),
+    ] {
+        assert_eq!(ambiguous(Python, source), expected, "{source}");
+    }
+
+    let source = b"import subprocess, sys\nif flag:\n    sys = helper\nsubprocess.run([sys.executable, '-m', 'pip', 'install', 'sample'])\n";
+    let report = inspect(Python, source).unwrap();
+    assert_eq!(report.evidence.len(), 1);
+    assert_eq!(report.evidence[0].capability, ProgramExecution);
+    assert_eq!(report.ambiguous.len(), 1);
+    assert_eq!(report.ambiguous[0].capability, DependencyInstallation);
+}
+
+#[test]
+fn a_confirmed_operation_takes_precedence_over_a_candidate_in_the_same_script() {
+    let source = b"import requests, httpx\nif flag:\n    requests = {}\nrequests.get('synthetic')\nhttpx.get('synthetic')\n";
+    let report = inspect(Python, source).unwrap();
+    assert_eq!(report.evidence.len(), 1);
+    assert_eq!(report.evidence[0].lines.first, 5);
+    assert!(report.ambiguous.is_empty());
+}
+
+#[test]
+fn incomplete_analysis_alone_does_not_establish_a_candidate() {
+    for (reassignment, candidates) in [("", 0), ("if flag:\n    requests = {}\n", 1)] {
+        for (rest, problem) in [
+            ("print('unfinished\n", Problem::MalformedSyntax),
+            ("print(f'{value}')\n", Problem::UnsupportedSyntax),
+        ] {
+            let source =
+                format!("import requests\n{reassignment}requests.get('synthetic')\n{rest}");
+            let report = inspect(Python, source.as_bytes()).unwrap();
+            assert_eq!(report.problem, Some(problem), "{source}");
+            assert_eq!(report.ambiguous.len(), candidates, "{source}");
+            assert_eq!(report.evidence.len(), 1 - candidates, "{source}");
+        }
+    }
+    let source = "import requests\nrender(f'{value}')\nrequests.get('synthetic')\n";
+    let report = inspect(Python, source.as_bytes()).unwrap();
+    assert!(report.evidence.is_empty() && report.ambiguous.is_empty());
+}
+
+#[test]
+fn python_bounds_nested_conditional_suites() {
+    for (depth, problem) in [(64, None), (65, Some(Problem::Budget))] {
+        let source: String = (0..depth)
+            .map(|level| format!("{}if flag:\n", " ".repeat(level)))
+            .chain([format!("{}pass\n", " ".repeat(depth))])
+            .collect();
+        let report = inspect(Python, source.as_bytes()).unwrap();
+        assert_eq!(report.problem, problem, "{depth}");
+    }
+}
+
+#[test]
+fn shell_reports_candidates_when_a_function_may_replace_a_command() {
+    let request = "curl 'https://example.invalid/report'\n";
+    for definition in [
+        "if test -n \"$flag\"; then\n  curl() { true; }\nfi\n",
+        "command -v curl || curl() { true; }\n",
+        "command -v curl ||\n  curl() { true; }\n",
+        "command -v curl || # fallback\n\n  curl() { true; }\n",
+        "command -v wget &&\r\n\r\n  curl() { true; }\n",
+        "if if test -n \"$flag\"; then true; fi; then\n  curl() { true; }\nfi\n",
+        "setup() {\n  curl() { true; }\n}\n",
+        "while read -r row; do\n  curl() { true; }\ndone\n",
+    ] {
+        let source = format!("{definition}{request}");
+        let line = source.lines().count();
+        assert_eq!(
+            ambiguous(Shell, &source),
+            [(NetworkAccess, line)],
+            "{source}"
+        );
+    }
+    for definition in [
+        "curl() { true; }\n",
+        "if test -n \"$flag\"; then true; fi\ncurl() { true; }\n",
+        "setup() { true; }\ncurl() { true; }\n",
+        "if true; then\n  curl() { true; }\nfi\ncurl() { true; }\n",
+        "true && true\ncurl() { true; }\n",
+        "true ||\n  true\n\ncurl() { true; }\n",
+        "echo {\ncurl() { true; }\n",
+    ] {
+        let source = format!("{definition}{request}");
+        assert_eq!(ambiguous(Shell, &source), [], "{source}");
+    }
+}
+
+#[test]
+fn failure_reasons_separate_malformed_input_from_unsupported_syntax() {
+    use Problem::{MalformedSyntax, UnsupportedSyntax};
+    for (language, source, problem) in [
+        (Python, "print('unfinished\n", MalformedSyntax),
+        (Python, "text = '''unfinished\n", MalformedSyntax),
+        (Python, "print((1, 2)\n", MalformedSyntax),
+        (Python, "print(1]\n", MalformedSyntax),
+        (Python, "def render()\n    pass\n", MalformedSyntax),
+        (Python, "[row for row rows]\n", MalformedSyntax),
+        (Python, "callback = lambda value\n", MalformedSyntax),
+        (Python, "print(f'{value}')\n", UnsupportedSyntax),
+        (Python, "print(rf'{value}')\n", UnsupportedSyntax),
+        (Python, "print(t'{value}')\n", UnsupportedSyntax),
+        // Analysis stops here, so the later error is not classified.
+        (Python, "print(f'{value}'\n", UnsupportedSyntax),
+        (Shell, "printf 'unfinished\n", MalformedSyntax),
+        (Shell, "printf \"unfinished\n", MalformedSyntax),
+        (Shell, "printf \"unfinished\\", MalformedSyntax),
+        (Shell, "printf ${NAME", MalformedSyntax),
+        (Shell, "printf unfinished\\", UnsupportedSyntax),
+        (Shell, "printf ${NAME:-value}\n", UnsupportedSyntax),
+        (Shell, "printf $(date)\n", UnsupportedSyntax),
+        (Shell, "printf `date`\n", UnsupportedSyntax),
+        (Shell, "printf $'text'\n", UnsupportedSyntax),
+        (Shell, "(cd sample)\n", UnsupportedSyntax),
+        (Shell, "[[ -n $NAME ]]\n", UnsupportedSyntax),
+        (Shell, "for name in a b; do true; done\n", UnsupportedSyntax),
+        (
+            Shell,
+            "if true; then case a in a) true;; esac; fi\n",
+            UnsupportedSyntax,
+        ),
+        (Shell, "cat <<TEXT\nTEXT\n", UnsupportedSyntax),
+    ] {
+        let report = inspect(language, source.as_bytes()).unwrap();
+        assert_eq!(report.problem, Some(problem), "{source}");
+        assert!(report.ambiguous.is_empty(), "{source}");
+    }
+}
+
 #[test]
 fn shell_checks_supported_commands_redirects_and_variable_expansions() {
     for (script, expected) in [
@@ -895,18 +1365,18 @@ fn unsupported_inputs_are_explicit_and_never_expose_raw_content() {
     );
 
     let python = inspect(Python, b"import requests\nrequests.get('https://example.invalid/SYNTHETIC_URL')\nprint('SYNTHETIC_TRUNCATED\n").unwrap();
-    assert_eq!(python.problem, Some(Problem::Syntax));
+    assert_eq!(python.problem, Some(Problem::MalformedSyntax));
     assert_eq!(python.evidence[0].capability, NetworkAccess);
     assert!(!format!("{python:?}").contains("SYNTHETIC_"));
 
     let shell = inspect(Shell, b"./scripts/check.sh SYNTHETIC_ARGUMENT\ncat <<'TEXT'\ncurl 'https://example.invalid/SYNTHETIC_HEREDOC'\nTEXT\n").unwrap();
-    assert_eq!(shell.problem, Some(Problem::Syntax));
+    assert_eq!(shell.problem, Some(Problem::UnsupportedSyntax));
     assert_eq!(shell.evidence.len(), 1);
     assert!(!format!("{shell:?}").contains("SYNTHETIC_"));
 
     let shell = inspect(Shell, b"[[ a > b ]]\n").unwrap();
     assert!(shell.evidence.is_empty());
-    assert_eq!(shell.problem, Some(Problem::Syntax));
+    assert_eq!(shell.problem, Some(Problem::UnsupportedSyntax));
 }
 
 #[test]

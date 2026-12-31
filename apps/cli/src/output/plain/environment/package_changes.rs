@@ -4,7 +4,7 @@ use zorki_core::environment::{
     Baseline, CapabilityChange, CapabilitySource, Change, Changes, PackageChange, PackageChanges,
     ScriptChange, SkillField,
 };
-use zorki_core::evidence::{Capability, CodeMatch, TextEvidence};
+use zorki_core::evidence::{Capability, CodeEvidence, CodeMatch, TextEvidence};
 use zorki_core::skill_package::PackageReport;
 
 use super::super::package_review::PACKAGE_SCOPE;
@@ -242,7 +242,7 @@ fn render_skill(
 }
 
 fn render_current_manifest(out: &mut impl Write, current: &PackageReport) -> io::Result<()> {
-    for evidence in current.observed_capabilities() {
+    for evidence in current.matched_capabilities() {
         let capability = evidence.capability;
         for source in [CapabilitySource::Instruction, CapabilitySource::Example] {
             if let Some(line) = manifest_line(source, evidence.text) {
@@ -273,13 +273,19 @@ fn render_script(out: &mut impl Write, file: &ScriptChange<'_>) -> io::Result<()
         ),
     )?;
     for item in &file.capabilities {
-        let line = file
-            .evidence
-            .iter()
-            .find(|evidence| evidence.capability == item.capability)
-            .map_or_else(String::new, |evidence| {
-                format!(" · current line {}", evidence.lines.first)
-            });
+        let line = |evidence: &[CodeEvidence]| {
+            evidence
+                .iter()
+                .find(|evidence| evidence.capability == item.capability)
+                .map(|evidence| evidence.lines.first)
+        };
+        let line = if let Some(line) = line(file.evidence) {
+            format!(" · current line {line}")
+        } else if let Some(line) = line(file.ambiguous) {
+            format!(" · ambiguous at line {line}")
+        } else {
+            String::new()
+        };
         wrapped(
             out,
             "      ",
@@ -331,29 +337,40 @@ fn render_capability(
     };
     let evidence = current.sources(item.capability);
     let text_line = manifest_line(item.source, evidence.text);
-    let code_observed =
-        item.source == CapabilitySource::Code && evidence.code_match() == CodeMatch::Observed;
+    let code_match = (item.source == CapabilitySource::Code).then(|| evidence.code_match());
+    let code_observed = code_match == Some(CodeMatch::Observed);
+    let code_ambiguous = code_match == Some(CodeMatch::Ambiguous);
     if verbose {
         let transition = match item.change {
             Change::Added => "not observed → observed",
             Change::Removed => "observed → not observed",
             Change::Unknown if code_observed || text_line.is_some() => "unknown → observed",
+            Change::Unknown if code_ambiguous => "current evidence is ambiguous",
             _ => "observed → unknown",
         };
         writeln!(out, "      {source} · {transition}")?;
     }
-    if code_observed {
+    if code_observed || code_ambiguous {
+        let kind = if code_observed { "Code" } else { "Candidate" };
         for location in evidence.code_locations() {
             wrapped(
                 out,
                 "      ",
                 &format!(
-                    "Code · {}:{}",
+                    "{kind} · {}:{}",
                     safe_text(location.path),
                     location.lines.first
                 ),
             )?;
         }
+    }
+    if code_ambiguous {
+        writeln!(
+            out,
+            "      A tracked name may have been reassigned before this call."
+        )?;
+    }
+    if code_observed {
         let instruction = match evidence.text {
             TextEvidence::Direct(line)
             | TextEvidence::DirectAndExample {

@@ -41,7 +41,7 @@ fn script_only_change_preserves_baseline_through_repeated_comparisons() {
         assert!(changes.contains(text), "{text}: {changes}");
     }
     let verbose = report(f.run(&["changes", "--packages", "-v"]));
-    assert!(verbose.contains("Schema 3"));
+    assert!(verbose.contains("Schema 4"));
     assert!(verbose.contains("Script analyzer"));
     assert!(verbose.contains("not observed → observed"));
     assert_eq!(changes, report(f.run(&["changes", "--packages"])));
@@ -87,7 +87,7 @@ fn profiles_are_independent_across_scopes_and_damaged_state() {
     assert!(report(f.run(&["changes", "--packages", "--user-only"])).contains("User only"));
     for broken in [
         "{PRIVATE_INVALID_DATA".into(),
-        package.replace("\"schema\":3", "\"schema\":99"),
+        package.replace("\"schema\":4", "\"schema\":99"),
     ] {
         fs::write(&package_path, &broken).unwrap();
         let error = failure(f.run(&["changes", "--packages"]));
@@ -347,4 +347,41 @@ fn consent_locking_and_privacy_apply_to_package_state() {
     assert!(!changed.contains(f.temp.0.to_str().unwrap()));
     assert!(!changed.contains("https://"));
     assert_eq!(fs::read_to_string(baseline).unwrap(), saved);
+}
+
+#[test]
+fn a_possibly_reassigned_name_leaves_the_capability_change_unknown() {
+    let f = Environment::new("work");
+    f.manifest(SKILL, MANIFEST);
+    let script = f.script(SKILL, "format.py", NETWORK);
+    report(f.run(&["snapshot", "--packages"]));
+    fs::write(
+        script,
+        b"from urllib.request import urlopen\nif flag:\n    urlopen = helper\nurlopen('SYNTHETIC_URL')\n",
+    )
+    .unwrap();
+    let changes = report(f.run(&["changes", "--packages"]));
+    for text in [
+        "0 new · 0 no longer observed · 1 unknown",
+        "? CAP-001 · Code in this file · ambiguous at line 4",
+        "? CAP-001 Network access · Code",
+        "Candidate · scripts/format.py:4",
+        "A tracked name may have been reassigned before this call.",
+        "Coverage: Complete",
+    ] {
+        assert!(changes.contains(text), "{text}: {changes}");
+    }
+    assert!(!changes.contains("SYNTHETIC_"));
+    let verbose = report(f.run(&["changes", "--packages", "--verbose"]));
+    assert!(verbose.contains("Code · current evidence is ambiguous"));
+
+    let review = report(f.run(&["review", "--packages"]));
+    for text in [
+        "0 code capabilities to review",
+        "1 ambiguous candidate",
+        "Candidate     scripts/format.py:4",
+    ] {
+        assert!(review.contains(text), "{text}: {review}");
+    }
+    assert!(!review.contains("No supported operations recognized"));
 }

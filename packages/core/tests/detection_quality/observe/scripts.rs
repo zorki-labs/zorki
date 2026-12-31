@@ -133,7 +133,7 @@ fn script_state(value: &ScriptOutcome) -> State {
     match value {
         ScriptOutcome::Inspected(report) => match report.problem {
             None => State::Complete,
-            Some(Problem::Syntax) => State::SyntaxPartial,
+            Some(Problem::MalformedSyntax | Problem::UnsupportedSyntax) => State::SyntaxPartial,
             Some(Problem::Budget) => State::AnalyzerLimit,
             Some(_) => State::OtherGap,
         },

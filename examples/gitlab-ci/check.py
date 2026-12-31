@@ -29,6 +29,7 @@ MAIN_SKILL = ".agents/skills/report-format"
 WITH_SPACE = ".agents/skills/package with spaces"
 PARTIAL = ".agents/skills/partial"
 LIMITED = ".agents/skills/limited"
+AMBIGUOUS = ".agents/skills/ambiguous"
 UNAVAILABLE = ".agents/skills/unavailable"
 MARKER = "SYNTHETIC_PRIVATE"
 
@@ -75,6 +76,12 @@ def checkout_fixtures(root):
     (limited / "scripts" / f"{MARKER}_unread.js").write_text(f"fetch({MARKER!r})\n")
     (limited / "src").mkdir()
     (limited / "src" / f"{MARKER}_module.ts").write_text(f"fetch({MARKER!r})\n")
+    ambiguous = make_package(checkout, AMBIGUOUS)
+    (ambiguous / "scripts").mkdir()
+    (ambiguous / "scripts" / f"{MARKER}_optional.py").write_text(
+        "try:\n    import requests\nexcept ImportError:\n    requests = None\n"
+        f"requests.get({MARKER!r})\n"
+    )
     (checkout / ".agents/skills/link").symlink_to(outside, target_is_directory=True)
     (checkout / "link ancestor").symlink_to(root, target_is_directory=True)
     return checkout
@@ -140,7 +147,8 @@ def invoke(bundle, checkout, env, args, expected):
 
 
 def assert_summary(
-    result, selected, complete, partial, failed, findings, capabilities, gaps, status, *, limited=0,
+    result, selected, complete, partial, failed, findings, capabilities, gaps, status, *,
+    limited=0, ambiguous=0,
 ):
     assert not result.stderr, result
     lines = result.stdout.splitlines()
@@ -148,9 +156,9 @@ def assert_summary(
     expected = [
         ("Selected packages", selected), ("Complete", complete), ("Limited", limited),
         ("Partial", partial), ("Failed", failed), ("Security findings", findings), ("Capability observations", capabilities),
-        ("Coverage gaps", gaps), ("Result", status),
+        ("Ambiguous candidates", ambiguous), ("Coverage gaps", gaps), ("Result", status),
     ]
-    assert lines[1:10] == [f"  {label:<25}{value}" for label, value in expected], result
+    assert lines[1:11] == [f"  {label:<25}{value}" for label, value in expected], result
     assert "new findings" not in result.stdout, result
 
 
@@ -164,11 +172,13 @@ def check_real_cli(bundle, checkout, env, job_args):
     assert_summary(clean, 1, 1, 0, 0, 0, 0, 0, "Complete")
     root = run(["--skill", ".", "--skill", "."], 0)
     # The checkout root also contains the other fixtures as possible code.
-    assert_summary(root, 1, 0, 0, 0, 0, 1, 15, "Limited", limited=1)
+    assert_summary(root, 1, 0, 0, 0, 0, 1, 16, "Limited", limited=1)
     spaced = run(["--skill", WITH_SPACE, "--skill", WITH_SPACE], 0)
     assert_summary(spaced, 1, 1, 0, 0, 0, 1, 0, "Complete")
     limited = run([*job_args, "--skill", LIMITED], 0)
     assert_summary(limited, 2, 1, 0, 0, 1, 2, 2, "Limited", limited=1)
+    ambiguous = run([*job_args, "--skill", AMBIGUOUS], 0)
+    assert_summary(ambiguous, 2, 2, 0, 0, 1, 1, 0, "Complete", ambiguous=1)
     mixed = run(["--skill", LIMITED, "--skill", PARTIAL], 42)
     assert_summary(mixed, 2, 0, 1, 0, 0, 2, 3, "Partial", limited=1)
     partial = run([*job_args, "--skill", PARTIAL], 42)
@@ -182,7 +192,7 @@ def check_real_cli(bundle, checkout, env, job_args):
 
     (bundle / "selections/review.json").write_text(json.dumps([".", MAIN_SKILL, WITH_SPACE, "."]))
     named = run(["--selection", "review"], 0)
-    assert_summary(named, 3, 2, 0, 0, 1, 3, 15, "Limited", limited=1)
+    assert_summary(named, 3, 2, 0, 0, 1, 3, 16, "Limited", limited=1)
     for args in (
         [],
         ["--skill", ".."],

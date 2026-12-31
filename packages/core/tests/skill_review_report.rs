@@ -327,6 +327,60 @@ fn script_scope_and_code_availability_are_independent() {
 }
 
 #[test]
+fn ambiguous_candidates_are_reported_without_counting_as_observations() {
+    let candidate = || {
+        script(
+            "scripts/a.sh",
+            b"test -x fetch || curl() { true; }\ncurl 'https://example.invalid/report'\n",
+        )
+    };
+    let partial = || script("scripts/b.sh", b"printf 'unfinished\n");
+    let locations = |inspection: &Inspection| -> Vec<(String, usize)> {
+        let network = inspection.package().sources(NETWORK);
+        network
+            .code_locations()
+            .map(|location| (location.path.to_owned(), location.lines.first))
+            .collect()
+    };
+    for (files, coverage) in [
+        (vec![candidate()], CodeCoverage::Complete),
+        (vec![candidate(), partial()], CodeCoverage::Partial),
+    ] {
+        let result = selected(HEADER, PackageFiles::Listed(files));
+        let network = result.package().sources(NETWORK);
+        assert_eq!(network.code_match(), CodeMatch::Ambiguous);
+        assert_eq!(network.code_coverage, coverage);
+        assert!(!network.is_observed());
+        assert_eq!(locations(&result), [("scripts/a.sh".into(), 2)]);
+        assert_eq!(network.code_observations().len(), 1);
+        assert_eq!(result.package().matched_capabilities().len(), 1);
+        assert_eq!(result.summary().observed_pairs(), 0);
+        assert_eq!(result.summary().ambiguous_pairs(), 1);
+    }
+
+    // A direct instruction is an observation even if the code match is ambiguous.
+    let result = selected(
+        &[HEADER, DIRECT].concat(),
+        PackageFiles::Listed(vec![candidate()]),
+    );
+    let network = result.package().sources(NETWORK);
+    assert_eq!(network.code_match(), CodeMatch::Ambiguous);
+    assert!(network.is_observed());
+
+    let result = selected(
+        HEADER,
+        PackageFiles::Listed(vec![candidate(), script("scripts/fetch.sh", SCRIPT)]),
+    );
+    assert_eq!(
+        result.package().sources(NETWORK).code_match(),
+        CodeMatch::Observed
+    );
+    assert_eq!(locations(&result), [("scripts/fetch.sh".into(), 2)]);
+    assert_eq!(result.summary().observed_pairs(), 1);
+    assert_eq!(result.summary().ambiguous_pairs(), 0);
+}
+
+#[test]
 fn unread_entries_are_possible_code_unless_the_name_identifies_a_resource() {
     for name in [
         "run.js",

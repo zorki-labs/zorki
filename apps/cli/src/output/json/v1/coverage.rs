@@ -159,7 +159,8 @@ pub(super) enum Reason {
     ManifestUnavailable,
     UnsupportedEncoding,
     Binary,
-    Syntax,
+    MalformedSyntax,
+    UnsupportedSyntax,
     AnalyzerLimit,
     NoAnalyzer,
     NestedDirectory,
@@ -206,7 +207,8 @@ impl From<Problem> for Reason {
             Problem::UnavailableName => Self::UnsafeEntry,
             Problem::Encoding => Self::UnsupportedEncoding,
             Problem::Binary => Self::Binary,
-            Problem::Syntax => Self::Syntax,
+            Problem::MalformedSyntax => Self::MalformedSyntax,
+            Problem::UnsupportedSyntax => Self::UnsupportedSyntax,
             Problem::Budget => Self::AnalyzerLimit,
         }
     }

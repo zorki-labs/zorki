@@ -4,9 +4,9 @@ use std::str::Lines;
 
 use super::MAX_NESTING;
 use super::lexer::{
-    Kind, Token, comma_separated, comprehension_for, definition_separator, for_statement_parts,
-    indentation, is_call, is_iterable_unpacking, kind, lambda_end, simple_assignment,
-    statement_end,
+    Kind, Token, clause_separator, comma_separated, comprehension_for, definition_separator,
+    for_statement_parts, indentation, is_call, is_iterable_unpacking, kind, lambda_end,
+    simple_assignment, statement_end,
 };
 use crate::coverage::Problem;
 
@@ -38,7 +38,7 @@ pub(super) enum Binding {
 }
 
 impl Binding {
-    pub(super) fn instance(self) -> Option<Self> {
+    fn instance(self) -> Option<Self> {
         match self {
             Self::Path => Some(Self::PathValue),
             Self::HttpConnection => Some(Self::HttpConnectionValue),
@@ -46,6 +46,43 @@ impl Binding {
         }
     }
 }
+
+/// A tracked operation and whether the name still refers to it on every path.
+#[derive(Clone, Copy)]
+pub(super) struct Bound {
+    pub(super) binding: Binding,
+    pub(super) certain: bool,
+}
+
+impl Bound {
+    const fn known(binding: Binding) -> Self {
+        Self {
+            binding,
+            certain: true,
+        }
+    }
+
+    const fn uncertain(self) -> Self {
+        Self {
+            certain: false,
+            ..self
+        }
+    }
+
+    /// The tracked object this constructor returns.
+    pub(super) fn instance(self) -> Option<Self> {
+        self.map(Binding::instance)
+    }
+
+    fn map(self, resolve: impl FnOnce(Binding) -> Option<Binding>) -> Option<Self> {
+        let binding = resolve(self.binding)?;
+        Some(Self { binding, ..self })
+    }
+}
+
+/// Tracks whether `http.client` was imported, which makes it an attribute of
+/// `http`. The dot keeps the entry distinct from every Python name.
+const HTTP_CLIENT: &str = "http.client";
 
 #[derive(Default)]
 pub(super) struct Bindings<'a> {
@@ -67,84 +104,398 @@ pub(super) enum ScopeKind {
     Comprehension,
 }
 
-#[derive(Default)]
-struct Frame<'a> {
-    names: BTreeMap<&'a str, Option<Binding>>,
-    http_client_imported: bool,
-    branches: Vec<BTreeSet<&'a str>>,
+/// A statement whose suites can be skipped or replaced by another suite.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Compound {
+    If,
+    Loop,
+    Try,
+    Match,
 }
 
-impl Frame<'_> {
-    fn get(&self, name: &str) -> Option<Option<Binding>> {
-        if self.branches.iter().any(|branch| branch.contains(name)) {
-            Some(None)
-        } else {
-            self.names.get(name).copied()
+#[derive(Default)]
+struct Frame<'a> {
+    names: BTreeMap<&'a str, Option<Bound>>,
+    alternatives: Vec<Alternatives<'a>>,
+}
+
+/// Code that might not run. Each path starts with the bindings before all of them.
+#[derive(Default)]
+struct Alternatives<'a> {
+    /// The compound statement and its indentation. None inside an expression.
+    statement: Option<(Compound, usize)>,
+    /// Whether one of the paths always runs.
+    exhaustive: bool,
+    /// Whether the current suite is the `else` that continues a `try` suite.
+    after_try: bool,
+    paths: usize,
+    /// Names written on the current path, with their state before it.
+    current: BTreeMap<&'a str, Prior>,
+    /// Results of the finished paths, joined when the alternatives end.
+    outcomes: BTreeMap<&'a str, Outcome>,
+}
+
+/// A name's state before a write.
+#[derive(Clone, Copy)]
+struct Prior {
+    /// The entry in this scope, if any.
+    entry: Option<Option<Bound>>,
+    /// The tracked binding that the name resolves to.
+    bound: Option<Bound>,
+    /// The latest tracked binding written since, even if it was replaced again.
+    written: Option<Bound>,
+}
+
+impl Prior {
+    fn restore<'a>(self, name: &'a str, names: &mut BTreeMap<&'a str, Option<Bound>>) {
+        match self.entry {
+            Some(bound) => names.insert(name, bound),
+            None => names.remove(name),
+        };
+    }
+
+    /// The binding after an exception interrupts a suite that ends with `after`.
+    fn interrupted(self, after: Option<Bound>) -> Option<Bound> {
+        let after = after.or(self.written.map(Bound::uncertain));
+        match (self.bound, after) {
+            (Some(before), None) => Some(before.uncertain()),
+            (Some(before), Some(after)) => Some(Bound {
+                certain: before.certain && after.certain,
+                ..after
+            }),
+            // An unbound name can only refer to the new binding.
+            (None, after) if self.entry.is_none() => after,
+            (None, after) => after.map(Bound::uncertain),
+        }
+    }
+}
+
+struct Outcome {
+    /// State before the first path.
+    prior: Prior,
+    /// The binding that a path without a write leaves.
+    unchanged: Option<Bound>,
+    /// Number of paths that write the name.
+    paths: usize,
+    /// Result of the `try` suite, unless its `else` suite replaced it.
+    completed: Option<Option<Bound>>,
+    /// The latest tracked binding that another path leaves.
+    tracked: Option<Bound>,
+    /// Result of the last write in source order.
+    last: Option<Bound>,
+}
+
+impl Outcome {
+    fn new(prior: Prior) -> Self {
+        Self {
+            prior,
+            unchanged: prior.bound,
+            paths: 0,
+            completed: None,
+            tracked: None,
+            last: None,
+        }
+    }
+
+    fn record(&mut self, after: Option<Bound>) {
+        self.last = after;
+        self.tracked = after.or(self.tracked);
+    }
+
+    fn complete_try(&mut self, after: Option<Bound>) {
+        self.last = after;
+        self.completed = Some(after);
+    }
+
+    fn join(&self, always_written: bool) -> Option<Bound> {
+        // The last recognized import or constructor establishes the binding.
+        if self.last.is_some_and(|bound| bound.certain) {
+            return self.last;
+        }
+        let unchanged = if always_written { None } else { self.unchanged };
+        self.tracked
+            .or(self.completed.flatten())
+            .or(unchanged)
+            .map(Bound::uncertain)
+    }
+}
+
+impl<'a> Frame<'a> {
+    /// Record the results of a path and restore the bindings for the next one.
+    fn end_path(&mut self) {
+        let Some(alternatives) = self.alternatives.last_mut() else {
+            return;
+        };
+        let after_try = alternatives.after_try;
+        if !after_try {
+            alternatives.paths += 1;
+        }
+        let interrupted =
+            alternatives.paths == 1 && matches!(alternatives.statement, Some((Compound::Try, _)));
+        for (name, prior) in std::mem::take(&mut alternatives.current) {
+            let after = self.names.get(name).copied().flatten();
+            let outcome = alternatives
+                .outcomes
+                .entry(name)
+                .or_insert_with(|| Outcome::new(prior));
+            outcome.prior.written = prior.written.or(outcome.prior.written);
+            // The `try` suite and its `else` suite are one path.
+            if !(after_try && outcome.completed.take().is_some()) {
+                outcome.paths += 1;
+            }
+            if interrupted {
+                outcome.complete_try(after);
+                // A handler can run before or after any assignment in the suite.
+                outcome.unchanged = prior.interrupted(after);
+                self.names.insert(name, outcome.unchanged);
+            } else {
+                outcome.record(after);
+                prior.restore(name, &mut self.names);
+            }
+        }
+    }
+
+    /// Continue the path of a `try` suite that ran to its end.
+    fn resume_try(&mut self) {
+        let Some(alternatives) = self.alternatives.last_mut() else {
+            return;
+        };
+        alternatives.after_try = true;
+        for (name, outcome) in &alternatives.outcomes {
+            match outcome.completed {
+                Some(after) => {
+                    self.names.insert(name, after);
+                }
+                None => outcome.prior.restore(name, &mut self.names),
+            }
+        }
+    }
+
+    /// Join the paths for a `finally` suite, which also runs when an exception
+    /// interrupts any of them.
+    fn interrupt_alternatives(&mut self) {
+        if let Some(alternatives) = self.alternatives.last_mut() {
+            alternatives.exhaustive = false;
+            for outcome in alternatives.outcomes.values_mut() {
+                outcome.unchanged = outcome.unchanged.or(outcome.prior.written);
+            }
+        }
+        self.end_alternatives();
+    }
+
+    /// Keep the effects of a condition that runs before the paths still to come.
+    fn commit_condition(&mut self) {
+        let Some(alternatives) = self.alternatives.last_mut() else {
+            return;
+        };
+        for (name, prior) in std::mem::take(&mut alternatives.current) {
+            alternatives
+                .outcomes
+                .entry(name)
+                .or_insert_with(|| Outcome::new(prior))
+                .record(self.names.get(name).copied().flatten());
+        }
+    }
+
+    fn end_alternatives(&mut self) {
+        self.end_path();
+        let Some(ended) = self.alternatives.pop() else {
+            return;
+        };
+        for (name, outcome) in ended.outcomes {
+            let always_written = ended.exhaustive && outcome.paths == ended.paths;
+            self.names.insert(name, outcome.join(always_written));
+            if let Some(outer) = self.alternatives.last_mut() {
+                let prior = outer.current.entry(name).or_insert(outcome.prior);
+                prior.written = outcome.prior.written.or(prior.written);
+            }
         }
     }
 }
 
 impl<'a> Bindings<'a> {
-    fn get(&self, name: &str) -> Option<Binding> {
+    fn get(&self, name: &str) -> Option<Bound> {
         for (depth, scope) in self.scopes.iter().rev().enumerate() {
             // A class body can see its own bindings. Nested scopes bypass them.
             if depth != 0 && matches!(scope.kind, ScopeKind::Statement { class: true, .. }) {
                 continue;
             }
-            if let Some(binding) = scope.frame.get(name) {
-                return binding;
+            if let Some(bound) = scope.frame.names.get(name) {
+                return *bound;
             }
             if scope.globals.contains(name) {
                 break;
             }
         }
-        match self.module.get(name) {
-            Some(binding) => binding,
-            None if name == "open" => Some(Binding::Open),
-            None if name == "iter" => Some(Binding::Iter),
+        match self.module.names.get(name) {
+            Some(bound) => *bound,
+            None if name == "open" => Some(Bound::known(Binding::Open)),
+            None if name == "iter" => Some(Bound::known(Binding::Iter)),
             None => None,
         }
     }
 
-    pub(super) fn set(&mut self, name: &'a str, binding: Option<Binding>) {
+    fn frame(&mut self) -> &mut Frame<'a> {
         self.scopes
             .last_mut()
             .map_or(&mut self.module, |scope| &mut scope.frame)
-            .names
-            .insert(name, binding);
+    }
+
+    /// Bind a name in the innermost scope.
+    pub(super) fn set(&mut self, name: &'a str, bound: Option<Bound>) {
+        self.write(self.scopes.len(), name, bound);
+    }
+
+    fn assignment_depth(&self) -> usize {
+        // A named expression in a comprehension binds in its enclosing scope.
+        self.scopes
+            .iter()
+            .rposition(|scope| !matches!(scope.kind, ScopeKind::Comprehension))
+            .map_or(0, |index| index + 1)
     }
 
     fn assignment_frame(&mut self) -> &mut Frame<'a> {
-        // A named expression in a comprehension binds in its enclosing scope.
-        self.scopes
-            .iter_mut()
-            .rev()
-            .find(|scope| !matches!(scope.kind, ScopeKind::Comprehension))
-            .map_or(&mut self.module, |scope| &mut scope.frame)
-    }
-
-    pub(super) fn forget(&mut self, name: &'a str) {
-        let frame = self.assignment_frame();
-        if let Some(branch) = frame.branches.last_mut() {
-            branch.insert(name);
-        } else {
-            frame.names.insert(name, None);
+        match self.assignment_depth().checked_sub(1) {
+            Some(index) => &mut self.scopes[index].frame,
+            None => &mut self.module,
         }
     }
 
-    pub(super) fn branch_depth(&self) -> usize {
-        self.module.branches.len()
+    fn write(&mut self, depth: usize, name: &'a str, bound: Option<Bound>) {
+        let scope = depth.checked_sub(1).map(|index| &self.scopes[index]);
+        let entry = scope
+            .map_or(&self.module, |scope| &scope.frame)
+            .names
+            .get(name)
+            .copied();
+        let local = scope
+            .is_some_and(|scope| !matches!(scope.kind, ScopeKind::Statement { class: true, .. }));
+        // An unassigned function local is unbound even if an outer name is tracked.
+        let before = entry.unwrap_or_else(|| if local { None } else { self.get(name) });
+        let frame = match depth.checked_sub(1) {
+            Some(index) => &mut self.scopes[index].frame,
+            None => &mut self.module,
+        };
+        if let Some(alternatives) = frame.alternatives.last_mut() {
+            let prior = alternatives.current.entry(name).or_insert(Prior {
+                entry,
+                bound: before,
+                written: None,
+            });
+            prior.written = bound.or(prior.written);
+        }
+        frame.names.insert(name, bound);
+    }
+
+    /// Apply a named expression that replaces the previous binding.
+    pub(super) fn rebind(&mut self, name: &'a str) {
+        self.write(self.assignment_depth(), name, None);
+    }
+
+    /// Apply a named expression that might not run.
+    fn forget(&mut self, name: &'a str) {
+        let bound = self.get(name).map(Bound::uncertain);
+        self.write(self.assignment_depth(), name, bound);
+    }
+
+    pub(super) fn alternative_depth(&self) -> usize {
+        self.module.alternatives.len()
             + self
                 .scopes
                 .iter()
-                .map(|scope| scope.frame.branches.len())
+                .map(|scope| scope.frame.alternatives.len())
                 .sum::<usize>()
     }
 
-    pub(super) fn in_branch(&mut self, scan: impl FnOnce(&mut Self)) -> BTreeSet<&'a str> {
-        self.assignment_frame().branches.push(BTreeSet::new());
+    /// Scan code that might not run in this expression.
+    pub(super) fn optionally(&mut self, scan: impl FnOnce(&mut Self)) {
+        self.begin_alternatives(false);
         scan(self);
-        self.assignment_frame().branches.pop().unwrap_or_default()
+        self.end_alternatives();
+    }
+
+    pub(super) fn begin_alternatives(&mut self, exhaustive: bool) {
+        self.assignment_frame().alternatives.push(Alternatives {
+            exhaustive,
+            ..Alternatives::default()
+        });
+    }
+
+    pub(super) fn next_path(&mut self) {
+        self.assignment_frame().end_path();
+    }
+
+    pub(super) fn end_alternatives(&mut self) {
+        self.assignment_frame().end_alternatives();
+    }
+
+    /// Scan code without keeping its effects and return the names it assigns.
+    pub(super) fn isolated(&mut self, scan: impl FnOnce(&mut Self)) -> Vec<&'a str> {
+        self.begin_alternatives(false);
+        scan(self);
+        let frame = self.assignment_frame();
+        let written = frame.alternatives.pop().unwrap_or_default().current;
+        for (name, prior) in &written {
+            prior.restore(name, &mut frame.names);
+        }
+        written.into_keys().collect()
+    }
+
+    /// Begin the first suite of a compound statement.
+    pub(super) fn begin_suite(
+        &mut self,
+        statement: Compound,
+        indentation: usize,
+    ) -> Result<(), Problem> {
+        if self.alternative_depth() >= MAX_NESTING {
+            return Err(Problem::Budget);
+        }
+        self.frame().alternatives.push(Alternatives {
+            statement: Some((statement, indentation)),
+            exhaustive: statement == Compound::Try,
+            ..Alternatives::default()
+        });
+        Ok(())
+    }
+
+    /// Begin another suite of an open statement at this indentation.
+    pub(super) fn next_suite(&mut self, statement: Compound, indentation: usize) -> bool {
+        let frame = self.frame();
+        let open = frame
+            .alternatives
+            .last()
+            .is_some_and(|open| open.statement == Some((statement, indentation)));
+        if open {
+            frame.end_path();
+        }
+        open
+    }
+
+    /// Begin the `else` suite of a `try` statement at this indentation.
+    pub(super) fn begin_try_else(&mut self, indentation: usize) -> bool {
+        let open = self.next_suite(Compound::Try, indentation);
+        if open {
+            self.frame().resume_try();
+        }
+        open
+    }
+
+    /// Begin the `finally` suite of a `try` statement at this indentation.
+    pub(super) fn begin_finally(&mut self, indentation: usize) {
+        if self.next_suite(Compound::Try, indentation) {
+            self.frame().interrupt_alternatives();
+        }
+    }
+
+    pub(super) fn commit_condition(&mut self) {
+        self.frame().commit_condition();
+    }
+
+    /// Record that one of the suites always runs.
+    pub(super) fn set_exhaustive(&mut self) {
+        if let Some(open) = self.frame().alternatives.last_mut() {
+            open.exhaustive = true;
+        }
     }
 
     pub(super) fn defers_generator(&self, open: usize) -> bool {
@@ -189,22 +540,9 @@ impl<'a> Bindings<'a> {
         Ok(())
     }
 
-    fn import_http_client(&mut self) {
-        self.scopes
-            .last_mut()
-            .map_or(&mut self.module, |scope| &mut scope.frame)
-            .http_client_imported = true;
-    }
-
-    fn has_http_client(&self) -> bool {
-        self.module.http_client_imported
-            || self.scopes.iter().rev().enumerate().any(|(depth, scope)| {
-                (depth == 0 || !matches!(scope.kind, ScopeKind::Statement { class: true, .. }))
-                    && scope.frame.http_client_imported
-            })
-    }
-
-    pub(super) fn dedent(&mut self, indentation: usize) {
+    /// Leave the scopes and suites that end before a line at this indentation.
+    /// A clause such as `else` continues the statement passed as `continues`.
+    pub(super) fn dedent(&mut self, indentation: usize, continues: &[Compound]) {
         while self.scopes.last().is_some_and(|scope| {
             matches!(
                 scope.kind,
@@ -213,7 +551,16 @@ impl<'a> Bindings<'a> {
         }) {
             self.scopes.pop();
         }
+        let frame = self.frame();
+        while let Some((statement, block)) =
+            frame.alternatives.last().and_then(|open| open.statement)
+            && block >= indentation
+            && !(block == indentation && continues.contains(&statement))
+        {
+            frame.end_alternatives();
+        }
     }
+
     pub(super) fn enter_scope(
         &mut self,
         name: &'a str,
@@ -331,12 +678,12 @@ pub(super) fn imported<'a>(tokens: &[Token<'a>], start: usize, names: &mut Bindi
             if matches!(from_module, Some(Binding::HttpClient))
                 || matches!(binding, Some(Binding::HttpClient))
             {
-                names.import_http_client();
+                names.set(HTTP_CLIENT, Some(Bound::known(Binding::HttpClient)));
             }
             binding
         } else {
             if path == ["http", "client"] {
-                names.import_http_client();
+                names.set(HTTP_CLIENT, Some(Bound::known(Binding::HttpClient)));
             }
             if alias.is_some() {
                 module(&path)
@@ -344,7 +691,7 @@ pub(super) fn imported<'a>(tokens: &[Token<'a>], start: usize, names: &mut Bindi
                 module(&path[..1])
             }
         };
-        names.set(name, binding);
+        names.set(name, binding.map(Bound::known));
         if kind(tokens, index) != Some(Kind::Symbol(b',')) {
             break;
         }
@@ -357,20 +704,22 @@ pub(super) fn resolve(
     tokens: &[Token<'_>],
     index: usize,
     names: &Bindings<'_>,
-) -> (Option<Binding>, usize) {
-    let mut binding = None;
+) -> (Option<Bound>, usize) {
+    let mut bound: Option<Bound> = None;
     let mut first = true;
     let end = dotted(tokens, index, |part| {
-        binding = if first {
+        bound = if first {
             names.get(part)
         } else {
-            binding
-                .filter(|root| !matches!(root, Binding::Http) || names.has_http_client())
-                .and_then(|root| member(root, part))
+            bound
+                .filter(|root| {
+                    !matches!(root.binding, Binding::Http) || names.get(HTTP_CLIENT).is_some()
+                })
+                .and_then(|root| root.map(|binding| member(binding, part)))
         };
         first = false;
     });
-    (binding, end)
+    (bound, end)
 }
 
 pub(super) fn mask_parameters<'a>(
@@ -447,7 +796,7 @@ pub(super) fn mask_function_locals<'a>(
     let inline = !matches!(kind(tokens, start), Some(Kind::Break { newline: true }));
     let mut globals = BTreeSet::new();
     let mut nonlocals = BTreeSet::new();
-    let locals = names.in_branch(|names| {
+    let locals = names.isolated(|names| {
         let mut new_line = false;
         let mut indent = function_indent;
         let mut nested_suite = None;
@@ -498,29 +847,12 @@ pub(super) fn mask_function_locals<'a>(
                     );
                 }
                 if let Some((target, _)) = for_statement_parts(&tokens[..scan_end], keyword) {
-                    visit_iteration_targets(tokens, target, &mut |name| names.forget(name));
+                    visit_iteration_targets(tokens, target, &mut |name| names.rebind(name));
                 }
-                let assignment_start = if matches!(
-                    kind(tokens, keyword),
-                    Some(Kind::Name(
-                        "if" | "elif"
-                            | "else"
-                            | "for"
-                            | "while"
-                            | "with"
-                            | "try"
-                            | "except"
-                            | "finally"
-                            | "case"
-                    ))
-                ) {
-                    definition_separator(tokens, keyword + 1, scan_end)
-                        .map_or(start, |colon| colon + 1)
-                } else {
-                    start
-                };
+                let assignment_start =
+                    clause_separator(&tokens[..scan_end], keyword).map_or(start, |colon| colon + 1);
                 if let Some(name) = simple_assignment(&tokens[..scan_end], assignment_start) {
-                    names.forget(name);
+                    names.rebind(name);
                 }
                 scan_named_expressions(tokens, start, scan_end, names, true);
             }
@@ -536,8 +868,13 @@ pub(super) fn mask_function_locals<'a>(
             names.set(name, None);
         }
     }
+    let declared: Vec<_> = globals.iter().copied().chain(nonlocals).collect();
     if let Some(scope) = names.scopes.last_mut() {
         scope.globals = globals;
+    }
+    // Declared names start with the outer binding, unlike unassigned locals.
+    for name in declared {
+        names.set(name, names.get(name));
     }
 }
 
@@ -560,7 +897,11 @@ fn scan_named_expressions<'a>(
                 continue;
             }
             Kind::Name(name) if kind(tokens, index + 1) == Some(Kind::Walrus) => {
-                names.forget(name);
+                if lexical {
+                    names.rebind(name);
+                } else {
+                    names.forget(name);
+                }
             }
             _ if close > index => {
                 let generator = tokens[index].kind == Kind::Symbol(b'(')
@@ -597,7 +938,13 @@ pub(super) fn may_consume_generator(
     }
     let builtin_iter = kind(tokens, open - 1) == Some(Kind::Name("iter"))
         && open.checked_sub(2).and_then(|index| kind(tokens, index)) != Some(Kind::Symbol(b'.'))
-        && matches!(names.get("iter"), Some(Binding::Iter));
+        && matches!(
+            names.get("iter"),
+            Some(Bound {
+                binding: Binding::Iter,
+                certain: true,
+            })
+        );
     !builtin_iter
 }
 

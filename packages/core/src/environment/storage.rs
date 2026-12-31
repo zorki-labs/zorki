@@ -17,7 +17,7 @@ const MAX_SKILLS: usize = 4096;
 const MAX_LABEL_BYTES: usize = 4096;
 pub(super) const MAX_SOURCES: usize = 4096;
 const ENVIRONMENT_SCHEMA: u16 = 1;
-const PACKAGE_SCHEMA: u16 = 3;
+const PACKAGE_SCHEMA: u16 = 4;
 
 /// Scope of a baseline's stored evidence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

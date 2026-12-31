@@ -21,6 +21,14 @@ struct Sources {
     capability: Capability,
     text: TextEvidence,
     code: Vec<CodeIndex>,
+    ambiguous: Vec<CodeIndex>,
+}
+
+/// Script evidence for one capability before it joins the text evidence.
+#[derive(Default)]
+struct CodeSources {
+    observed: Vec<CodeIndex>,
+    ambiguous: Vec<CodeIndex>,
 }
 
 /// Read-only view of the evidence for one capability in one Skill.
@@ -35,23 +43,33 @@ pub struct CapabilitySources<'a> {
     skill: &'a SkillId,
     files: &'a [Script],
     code: &'a [CodeIndex],
+    ambiguous: &'a [CodeIndex],
 }
 
 impl<'a> CapabilitySources<'a> {
+    /// Whether text or code supplied an observation. Ambiguous candidates do not.
+    pub const fn is_observed(&self) -> bool {
+        !self.code.is_empty()
+            || !matches!(self.text, TextEvidence::Absent | TextEvidence::Unknown(_))
+    }
+
     /// Classify a code match independently of script coverage.
     pub const fn code_match(&self) -> CodeMatch {
-        if self.code.is_empty() {
-            match self.code_coverage {
-                CodeCoverage::Complete => CodeMatch::Absent,
-                CodeCoverage::NoSupportedScripts => CodeMatch::NoSupportedScripts,
-                CodeCoverage::Limited | CodeCoverage::Partial => CodeMatch::Unknown,
-            }
-        } else {
-            CodeMatch::Observed
+        if !self.code.is_empty() {
+            return CodeMatch::Observed;
+        }
+        if !self.ambiguous.is_empty() {
+            return CodeMatch::Ambiguous;
+        }
+        match self.code_coverage {
+            CodeCoverage::Complete => CodeMatch::Absent,
+            CodeCoverage::NoSupportedScripts => CodeMatch::NoSupportedScripts,
+            CodeCoverage::Limited | CodeCoverage::Partial => CodeMatch::Unknown,
         }
     }
 
-    /// Resolve file and evidence positions in immutable package storage.
+    /// Resolve file and evidence positions in immutable package storage. Only an
+    /// ambiguous match returns candidates.
     pub fn code_locations(&self) -> impl ExactSizeIterator<Item = CodeLocation<'a>> + '_ {
         self.code_evidence().map(|(script, evidence)| CodeLocation {
             path: script.display_label(),
@@ -59,7 +77,8 @@ impl<'a> CapabilitySources<'a> {
         })
     }
 
-    /// Resolve observations to logical file identities and independent line coordinates.
+    /// Resolve matches to logical file identities and independent line coordinates.
+    /// Only an ambiguous match returns candidates.
     pub fn code_observations(&self) -> impl ExactSizeIterator<Item = CodeObservation<'a>> + '_ {
         self.code_evidence()
             .map(|(script, evidence)| CodeObservation {
@@ -74,13 +93,24 @@ impl<'a> CapabilitySources<'a> {
     }
 
     fn code_evidence(&self) -> impl ExactSizeIterator<Item = (&'a Script, &'a CodeEvidence)> + '_ {
-        self.code.iter().map(|index| {
+        let candidates = self.code.is_empty();
+        let matches = if candidates {
+            self.ambiguous
+        } else {
+            self.code
+        };
+        matches.iter().map(move |index| {
             let script = &self.files[index.file];
             // Indices are created only while enumerating inspected scripts below.
             let ScriptOutcome::Inspected(review) = &script.outcome else {
                 unreachable!("code evidence belongs to an inspected script");
             };
-            (script, &review.evidence[index.evidence])
+            let evidence = if candidates {
+                &review.ambiguous
+            } else {
+                &review.evidence
+            };
+            (script, &evidence[index.evidence])
         })
     }
 }
@@ -111,12 +141,18 @@ pub struct PackageSummary {
     /// Skills with an incomplete listing of names outside scripts.
     pub outside_incomplete: usize,
     code_skills: [usize; Capability::ALL.len()],
+    ambiguous_pairs: usize,
 }
 
 impl PackageSummary {
     /// Number of Skill and capability pairs with code evidence.
     pub fn observed_pairs(&self) -> usize {
         self.code_skills.iter().sum()
+    }
+
+    /// Number of Skill and capability pairs with only ambiguous code candidates.
+    pub const fn ambiguous_pairs(&self) -> usize {
+        self.ambiguous_pairs
     }
 
     /// Number of distinct Skills with code evidence, for each category.
@@ -266,7 +302,7 @@ impl PackageReport {
     /// Borrow the manifest and script evidence for one capability.
     ///
     /// Text and code retain separate coverage even for categories without
-    /// matches. Use [`Self::observed_capabilities`] to iterate over categories
+    /// matches. Use [`Self::matched_capabilities`] to iterate over categories
     /// with evidence.
     pub fn sources(&self, capability: Capability) -> CapabilitySources<'_> {
         self.view(
@@ -277,8 +313,10 @@ impl PackageReport {
         )
     }
 
-    /// Categories with a text or code observation, in category order.
-    pub fn observed_capabilities(&self) -> impl ExactSizeIterator<Item = CapabilitySources<'_>> {
+    /// Categories with a text or code observation or an ambiguous code
+    /// candidate, in category order. [`CapabilitySources::is_observed`]
+    /// separates the two.
+    pub fn matched_capabilities(&self) -> impl ExactSizeIterator<Item = CapabilitySources<'_>> {
         self.sources
             .iter()
             .map(|source| self.view(source.capability, Some(source)))
@@ -296,6 +334,7 @@ impl PackageReport {
             skill: &self.skill,
             files: self.files.entries(),
             code: source.map_or(&[], |source| &source.code),
+            ambiguous: source.map_or(&[], |source| &source.ambiguous),
         }
     }
 }
@@ -361,7 +400,8 @@ impl PackageReview {
                 additional: item.additional_lines,
             });
         }
-        let mut code: [Vec<CodeIndex>; Capability::ALL.len()] = std::array::from_fn(|_| Vec::new());
+        let mut code: [CodeSources; Capability::ALL.len()] =
+            std::array::from_fn(|_| CodeSources::default());
         let directory = directory_outcome(&files);
         let coverage = collect_code(&files, directory, &mut self.summary, &mut code);
         let sources = Capability::ALL
@@ -369,12 +409,15 @@ impl PackageReview {
             .zip(text)
             .zip(code)
             .filter_map(|((capability, text), code)| {
-                let observed = !code.is_empty();
+                let observed = !code.observed.is_empty();
+                let ambiguous = !observed && !code.ambiguous.is_empty();
                 self.summary.code_skills[capability as usize] += usize::from(observed);
-                (observed || text.iter().any(Option::is_some)).then(|| Sources {
+                self.summary.ambiguous_pairs += usize::from(ambiguous);
+                (observed || ambiguous || text.iter().any(Option::is_some)).then(|| Sources {
                     capability,
                     text: text_evidence(text_status, text),
-                    code,
+                    code: code.observed,
+                    ambiguous: code.ambiguous,
                 })
             })
             .collect();
@@ -428,7 +471,7 @@ fn collect_code(
     files: &PackageFiles,
     directory: InspectionOutcome,
     summary: &mut PackageSummary,
-    code: &mut [Vec<CodeIndex>; Capability::ALL.len()],
+    code: &mut [CodeSources; Capability::ALL.len()],
 ) -> CodeCoverage {
     let entries = match files {
         PackageFiles::Absent => {
@@ -455,7 +498,14 @@ fn collect_code(
                 summary.inspected += 1;
                 summary.incomplete += usize::from(outcome.is_incomplete());
                 for (evidence, item) in review.evidence.iter().enumerate() {
-                    code[item.capability as usize].push(CodeIndex { file, evidence });
+                    code[item.capability as usize]
+                        .observed
+                        .push(CodeIndex { file, evidence });
+                }
+                for (evidence, item) in review.ambiguous.iter().enumerate() {
+                    code[item.capability as usize]
+                        .ambiguous
+                        .push(CodeIndex { file, evidence });
                 }
             }
             ScriptOutcome::Skipped(_) => summary.skipped += 1,

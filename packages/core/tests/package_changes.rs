@@ -18,6 +18,7 @@ const EXAMPLE: &str = "```sh\ncurl docs.invalid/reference\n```\n";
 const NETWORK: &[u8] =
     b"from urllib.request import urlopen\nurlopen('https://example.invalid/PRIVATE_URL')\n";
 const SHIFTED: &[u8] = b"# PRIVATE_COMMENT\nfrom urllib.request import urlopen\nurlopen('https://example.invalid/PRIVATE_URL')\n";
+const AMBIGUOUS: &[u8] = b"from urllib.request import urlopen\nif flag:\n    urlopen = helper\nurlopen('https://example.invalid/PRIVATE_URL')\n";
 const QUIET: &[u8] = b"print('summary')\n";
 const PARTIAL_SHELL: &[u8] = b"curl example.invalid/reference\nprintf 'unfinished\n";
 
@@ -232,6 +233,56 @@ fn an_operation_that_can_come_from_unread_baseline_code_is_not_reported_as_new()
 }
 
 #[test]
+fn ambiguous_evidence_never_confirms_an_added_or_removed_capability() {
+    for (before, after, change) in [
+        (NETWORK, AMBIGUOUS, Some(Change::Unknown)),
+        (AMBIGUOUS, NETWORK, Some(Change::Unknown)),
+        (QUIET, AMBIGUOUS, Some(Change::Unknown)),
+        (AMBIGUOUS, QUIET, None),
+    ] {
+        let saved = save(project(PLAIN, &[("a.py", Bytes(before))], None));
+        let bytes = saved.encode().unwrap();
+        let baseline = Baseline::decode(&bytes, scope(), BaselineProfile::Packages).unwrap();
+        let current = project(PLAIN, &[("a.py", Bytes(after))], None);
+        let report = baseline.compare(&current).unwrap();
+        assert!(!report.partial());
+        let packages = report.packages().unwrap();
+        let expected: Vec<_> = change
+            .map(|change| (CapabilitySource::Code, change))
+            .into_iter()
+            .collect();
+        assert_eq!(code_changes(packages), expected);
+        let [skill] = packages.skills() else {
+            panic!("expected one Skill");
+        };
+        assert_eq!(skill.change, Change::Modified);
+        let [script] = skill.scripts.as_slice() else {
+            panic!("expected one script");
+        };
+        assert_eq!(script.capabilities.first().map(|item| item.change), change);
+        assert_eq!(script.ambiguous.len(), usize::from(after == AMBIGUOUS));
+    }
+
+    let baseline = save(project(PLAIN, &[("a.py", Bytes(AMBIGUOUS))], None));
+    let unchanged = project(PLAIN, &[("a.py", Bytes(AMBIGUOUS))], None);
+    let report = baseline.compare(&unchanged).unwrap();
+    assert!(report.packages().unwrap().skills().is_empty());
+
+    let mut json: serde_json::Value = serde_json::from_slice(&baseline.encode().unwrap()).unwrap();
+    let script = &mut json["packages"]["skills"][0]["scripts"][0];
+    assert_eq!(script["ambiguous"], serde_json::json!(["CAP-001"]));
+    script["code"] = serde_json::json!(["CAP-001"]);
+    assert!(matches!(
+        Baseline::decode(
+            &serde_json::to_vec(&json).unwrap(),
+            scope(),
+            BaselineProfile::Packages,
+        ),
+        Err(BaselineError::Invalid)
+    ));
+}
+
+#[test]
 fn baselines_without_the_unread_code_state_need_a_new_capture() {
     let bytes = save(project(PLAIN, &[("a.py", Bytes(QUIET))], None))
         .encode()
@@ -247,8 +298,10 @@ fn baselines_without_the_unread_code_state_need_a_new_capture() {
     let package = json["packages"]["skills"][0].as_object_mut().unwrap();
     package.remove("unread_code").unwrap();
     assert!(matches!(decode(&json), Err(BaselineError::Invalid)));
-    json["schema"] = 2.into();
-    assert!(matches!(decode(&json), Err(BaselineError::Version)));
+    for earlier in [2, 3] {
+        json["schema"] = earlier.into();
+        assert!(matches!(decode(&json), Err(BaselineError::Version)));
+    }
 }
 
 #[test]

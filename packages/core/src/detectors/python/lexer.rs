@@ -84,7 +84,7 @@ pub(super) fn lex(text: &str) -> (Vec<Token<'_>>, Option<Problem>) {
                             .bytes()
                             .any(|byte| matches!(byte.to_ascii_lowercase(), b'f' | b't'))
                         {
-                            problem = Some(Problem::Syntax);
+                            problem = Some(Problem::UnsupportedSyntax);
                             break;
                         }
                         prefixed =
@@ -101,7 +101,7 @@ pub(super) fn lex(text: &str) -> (Vec<Token<'_>>, Option<Problem>) {
                 }
                 if matches!(source[quote_at], b'\'' | b'"') {
                     let Some((end, value, newlines)) = quoted(text, quote_at) else {
-                        problem = Some(Problem::Syntax);
+                        problem = Some(Problem::MalformedSyntax);
                         break;
                     };
                     cursor = end;
@@ -122,7 +122,7 @@ pub(super) fn lex(text: &str) -> (Vec<Token<'_>>, Option<Problem>) {
                             let Some((_, index)) =
                                 stack.pop().filter(|(open, _)| *open == expected)
                             else {
-                                problem = Some(Problem::Syntax);
+                                problem = Some(Problem::MalformedSyntax);
                                 break;
                             };
                             tokens[index].close = tokens.len();
@@ -143,7 +143,7 @@ pub(super) fn lex(text: &str) -> (Vec<Token<'_>>, Option<Problem>) {
         }
     }
     if !stack.is_empty() {
-        problem = problem.or(Some(Problem::Syntax));
+        problem = problem.or(Some(Problem::MalformedSyntax));
     }
     if problem.is_some() {
         tokens.truncate(complete);
@@ -434,6 +434,27 @@ pub(super) fn definition_separator(
             return Some(index);
         }
         index = index.max(tokens[index].close) + 1;
+    }
+    None
+}
+
+/// The colon after a compound statement header other than a definition.
+pub(super) fn clause_separator(tokens: &[Token<'_>], keyword: usize) -> Option<usize> {
+    let Some(Kind::Name(
+        word @ ("if" | "elif" | "else" | "for" | "while" | "with" | "try" | "except" | "finally"
+        | "case"),
+    )) = kind(tokens, keyword)
+    else {
+        return None;
+    };
+    let mut index = keyword + 1;
+    while index < tokens.len() {
+        match tokens[index].kind {
+            // `case` is also a valid name, as in `case: int = 1`.
+            Kind::Symbol(b':') => return (word != "case" || index > keyword + 1).then_some(index),
+            Kind::Name("lambda") => index = lambda_end(tokens, index, tokens.len()),
+            _ => index = index.max(tokens[index].close) + 1,
+        }
     }
     None
 }

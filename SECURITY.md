@@ -312,7 +312,8 @@ runner with no job secrets. See the [pilot setup](examples/gitlab-ci/README.md).
   Removing the executable leaves snapshots in place.
 - `--packages` also stores relative identifiers of supported direct scripts,
   domain-separated fingerprints of original bytes under the baseline salt,
-  analyzer versions and observed CAP IDs by evidence source. Current line
+  analyzer versions and observed CAP IDs by evidence source. CAP IDs of
+  ambiguous code candidates are stored separately. Current line
   coordinates are transient. Source contents, debug dumps and parser
   diagnostics have no storage field. Stored identities do not open files.
 - Each Skill in a package baseline records whether possible code under

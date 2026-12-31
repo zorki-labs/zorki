@@ -344,7 +344,7 @@ fn guard_detects_paths_in_macro_arguments() {
     let source = syn::parse_file(
         r#"
         fn describe() {
-            let _ = matches!(error, crate::coverage::Problem::Syntax);
+            let _ = matches!(error, crate::coverage::Problem::MalformedSyntax);
             let _ = format!("crate::inventory::not_a_path");
         }
         mod nested {

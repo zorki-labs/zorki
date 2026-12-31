@@ -114,7 +114,7 @@ fn enabling_manifest_capabilities_preserves_the_environment_projection() {
     let findings = environment["projection"]["findings"].as_array().unwrap();
     assert!(findings.iter().any(|finding| finding["rule"] == "SKL-002"));
     assert_eq!(environment["schema"], 1);
-    assert_eq!(package["schema"], 3);
+    assert_eq!(package["schema"], 4);
     assert_eq!(environment["projection"], package["projection"]);
 }
 
@@ -177,7 +177,7 @@ fn baseline_rejects_foreign_scope_future_schema_unsafe_identities_and_oversized_
         Err(BaselineError::Limit)
     ));
     let json = String::from_utf8(bytes).unwrap();
-    let future = json.replace("\"schema\":1", "\"schema\":4");
+    let future = json.replace("\"schema\":1", "\"schema\":5");
     assert!(matches!(
         Baseline::decode(future.as_bytes(), scope, BaselineProfile::Environment),
         Err(BaselineError::Version)

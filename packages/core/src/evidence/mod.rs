@@ -242,6 +242,9 @@ pub struct ScriptReview {
     pub language: Language,
     /// Observations ordered by capability.
     pub evidence: Vec<CodeEvidence>,
+    /// Candidates whose tracked name may have been reassigned, ordered by
+    /// capability. Excludes capabilities observed in the same script.
+    pub ambiguous: Vec<CodeEvidence>,
     /// Partial analysis after any preceding observations.
     pub problem: Option<Problem>,
 }
@@ -278,6 +281,8 @@ impl TextEvidence {
 pub enum CodeMatch {
     /// The inspected code supplied at least one observation.
     Observed,
+    /// Only calls through names that may have been reassigned matched.
+    Ambiguous,
     /// Fully inspected scripts supplied no matching observation.
     Absent,
     /// There was no supported script or other possible code to assess.
@@ -295,12 +300,12 @@ pub struct CodeLocation<'a> {
     pub lines: Lines,
 }
 
-/// A capability observed in a direct script.
+/// A capability observed in a direct script, or an ambiguous candidate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CodeObservation<'a> {
     /// Logical file identity, when the entry has an unambiguous relative path.
     pub artifact: Option<ArtifactIdRef<'a>>,
-    /// Capability observed in the script.
+    /// Capability the script matched.
     pub capability: Capability,
     /// First physical line and additional matching lines.
     pub lines: Lines,

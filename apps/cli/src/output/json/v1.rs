@@ -5,7 +5,7 @@ use std::io::{self, Write};
 
 use serde::Serialize;
 use zorki_core::inventory::ArtifactIdRef;
-use zorki_core::skill_package::{ANALYZER, UNAVAILABLE_SCRIPT_LABEL};
+use zorki_core::skill_package::{ANALYZER, CapabilitySources, UNAVAILABLE_SCRIPT_LABEL};
 use zorki_core::skill_review::Inspection;
 
 const MANIFEST: &str = "SKILL.md";
@@ -55,7 +55,10 @@ impl<'a> From<&'a Inspection> for Report<'a> {
                 empty_directories: summary.empty,
                 unavailable_inputs: summary.unavailable,
                 findings: review.findings().len(),
-                observed_capabilities: package.observed_capabilities().len(),
+                observed_capabilities: package
+                    .matched_capabilities()
+                    .filter(CapabilitySources::is_observed)
+                    .count(),
             },
             findings: evidence::Findings(review.findings()),
             capabilities: evidence::Capabilities(package),

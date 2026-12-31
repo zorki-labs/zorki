@@ -1,6 +1,6 @@
 mod network;
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use self::network::NetworkArgs;
 
@@ -70,18 +70,20 @@ impl<'a> Reader<'a> {
                     match self.remaining() {
                         [b'\r', b'\n', ..] => self.advance(2),
                         [_, ..] => self.advance(1),
-                        [] => return Err(Problem::Syntax),
+                        // A shell keeps this backslash as text unless a quote is still open.
+                        [] if quote.is_none() => return Err(Problem::UnsupportedSyntax),
+                        [] => return Err(Problem::MalformedSyntax),
                     }
                     continue;
                 }
-                b'`' if quote != Some(b'\'') => return Err(Problem::Syntax),
+                b'`' if quote != Some(b'\'') => return Err(Problem::UnsupportedSyntax),
                 b'$' if quote != Some(b'\'') => {
                     plain = false;
                     let expansion_line = self.line;
                     self.advance(1);
                     let rest = self.remaining();
                     if rest.starts_with(b"(") || rest.starts_with(b"'") || rest.starts_with(b"\"") {
-                        return Err(Problem::Syntax);
+                        return Err(Problem::UnsupportedSyntax);
                     }
                     let mut variable = rest;
                     let braced = variable.starts_with(b"{");
@@ -93,7 +95,11 @@ impl<'a> Reader<'a> {
                         .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'_')
                         .count();
                     if braced && variable.get(width) != Some(&b'}') {
-                        return Err(Problem::Syntax);
+                        return Err(if variable.len() == width {
+                            Problem::MalformedSyntax
+                        } else {
+                            Problem::UnsupportedSyntax
+                        });
                     }
                     if variable
                         .first()
@@ -114,7 +120,7 @@ impl<'a> Reader<'a> {
             self.advance(1);
         }
         if quote.is_some() {
-            return Err(Problem::Syntax);
+            return Err(Problem::MalformedSyntax);
         }
         let literal = plain.then(|| &self.text[literal_start..literal_end.unwrap_or(self.cursor)]);
         Ok(Token::Word {
@@ -161,7 +167,42 @@ fn local_script(path: &str) -> bool {
             .any(|extension| path.ends_with(extension))
 }
 
-fn command(tokens: &[Token<'_>], shadowed: &BTreeSet<&str>, evidence: &mut ScriptEvidence) {
+/// Functions defined so far.
+#[derive(Default)]
+struct Functions<'a> {
+    /// Whether each name is certain to refer to the function.
+    names: BTreeMap<&'a str, bool>,
+    /// Open compound commands, including function bodies.
+    depth: usize,
+    /// Whether the next command follows `&&` or `||`.
+    chained: bool,
+}
+
+impl<'a> Functions<'a> {
+    fn define(&mut self, name: &'a str) {
+        let certain = self.depth == 0 && !self.chained;
+        *self.names.entry(name).or_default() |= certain;
+    }
+
+    /// Track compound commands from a word in command position.
+    fn enter(&mut self, word: &str) {
+        match word {
+            "if" | "while" | "until" | "{" => self.depth += 1,
+            "fi" | "done" | "}" => self.depth = self.depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+}
+
+/// Words before a command that keep the next word in command position.
+fn precedes_command(word: &str) -> bool {
+    matches!(
+        word,
+        "if" | "then" | "else" | "elif" | "do" | "while" | "until" | "!" | "{"
+    )
+}
+
+fn command(tokens: &[Token<'_>], functions: &Functions<'_>, evidence: &mut ScriptEvidence) {
     let mut args = [""; 4];
     let mut count = 0;
     let mut head_line = 0;
@@ -189,19 +230,7 @@ fn command(tokens: &[Token<'_>], shadowed: &BTreeSet<&str>, evidence: &mut Scrip
                 }
                 let value = literal.unwrap_or("");
                 if count == 0
-                    && (assignment(value)
-                        || matches!(
-                            value,
-                            "if" | "then"
-                                | "else"
-                                | "elif"
-                                | "do"
-                                | "while"
-                                | "until"
-                                | "!"
-                                | "{"
-                                | "command"
-                        ))
+                    && (assignment(value) || precedes_command(value) || value == "command")
                 {
                     continue;
                 }
@@ -228,9 +257,11 @@ fn command(tokens: &[Token<'_>], shadowed: &BTreeSet<&str>, evidence: &mut Scrip
     let Some(head) = args.first().copied() else {
         return;
     };
-    if shadowed.contains(head) {
-        return;
-    }
+    let evidence = match functions.names.get(head) {
+        Some(true) => return,
+        Some(false) => &mut evidence.candidates,
+        None => &mut evidence.observed,
+    };
     if network.has_request() {
         evidence.record(Capability::NetworkAccess, head_line);
     }
@@ -296,7 +327,9 @@ pub(crate) fn inspect(text: &str) -> ScriptReview {
     };
     let mut tokens = Vec::new();
     let mut total = 0;
-    let mut shadowed = BTreeSet::new();
+    let mut functions = Functions::default();
+    // Whether the next word can be a command or a reserved word.
+    let mut command_position = true;
     let mut evidence = ScriptEvidence::default();
     let mut problem = None;
     while let Some(&byte) = reader.remaining().first() {
@@ -308,9 +341,13 @@ pub(crate) fn inspect(text: &str) -> ScriptReview {
         }
         match byte {
             b'\n' | b';' | b'|' | b'&' if !rest.starts_with(b"&>") => {
-                command(&tokens, &shadowed, &mut evidence);
+                command(&tokens, &functions, &mut evidence);
+                let operator = rest.starts_with(b"&&") || rest.starts_with(b"||");
+                // Line breaks and comments can separate an operator from its operand.
+                functions.chained = operator || (functions.chained && tokens.is_empty());
                 tokens.clear();
-                reader.advance(1);
+                command_position = true;
+                reader.advance(1 + usize::from(operator));
             }
             b'\\' if rest.starts_with(b"\\\n") || rest.starts_with(b"\\\r\n") => {
                 reader.advance(if rest[1] == b'\r' { 3 } else { 2 });
@@ -330,21 +367,22 @@ pub(crate) fn inspect(text: &str) -> ScriptReview {
                 ) =>
             {
                 if let Some(name) = tokens.first().and_then(literal) {
-                    shadowed.insert(name);
+                    functions.define(name);
                 }
                 tokens.clear();
+                command_position = true;
                 reader.advance(2);
             }
             b'(' | b')' => {
-                problem = Some(Problem::Syntax);
+                problem = Some(Problem::UnsupportedSyntax);
                 break;
             }
             b'[' if rest.starts_with(b"[[") => {
-                problem = Some(Problem::Syntax);
+                problem = Some(Problem::UnsupportedSyntax);
                 break;
             }
             b'<' if rest.starts_with(b"<<") => {
-                problem = Some(Problem::Syntax);
+                problem = Some(Problem::UnsupportedSyntax);
                 break;
             }
             b'<' | b'>' | b'&' => {
@@ -362,13 +400,14 @@ pub(crate) fn inspect(text: &str) -> ScriptReview {
                 } else {
                     (Token::OtherRedirect, 1)
                 };
+                command_position = false;
                 tokens.push(token);
                 total += 1;
                 reader.advance(width);
             }
             _ => {
                 let credential_index = Capability::CredentialReferences as usize;
-                let previous = evidence.0[credential_index];
+                let previous = evidence.observed.0[credential_index];
                 match reader.word(&mut evidence) {
                     Ok(word) => {
                         if tokens.is_empty()
@@ -377,14 +416,19 @@ pub(crate) fn inspect(text: &str) -> ScriptReview {
                                 Some("case" | "for" | "select" | "function")
                             )
                         {
-                            problem = Some(Problem::Syntax);
+                            problem = Some(Problem::UnsupportedSyntax);
                             break;
+                        }
+                        if command_position {
+                            let word = literal(&word).unwrap_or_default();
+                            functions.enter(word);
+                            command_position = precedes_command(word);
                         }
                         tokens.push(word);
                         total += 1;
                     }
                     Err(reason) => {
-                        evidence.0[credential_index] = previous;
+                        evidence.observed.0[credential_index] = previous;
                         problem = Some(reason);
                         break;
                     }
@@ -393,7 +437,7 @@ pub(crate) fn inspect(text: &str) -> ScriptReview {
         }
     }
     if problem.is_none() {
-        command(&tokens, &shadowed, &mut evidence);
+        command(&tokens, &functions, &mut evidence);
     }
     evidence.finish(Language::Shell, problem)
 }

@@ -114,7 +114,7 @@ fn review_records_completed_partial_and_out_of_scope_checks() {
         outcomes(&records, Kind::ScriptAnalysis(Some(Language::Shell))),
         [
             Outcome::Completed,
-            Outcome::Partial(Reason::Script(Problem::Syntax))
+            Outcome::Partial(Reason::Script(Problem::MalformedSyntax))
         ],
     );
     assert_eq!(

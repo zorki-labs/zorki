@@ -203,8 +203,9 @@ pub zorki_core::coverage::Problem::Binary
 pub zorki_core::coverage::Problem::Budget
 pub zorki_core::coverage::Problem::Encoding
 pub zorki_core::coverage::Problem::Input(zorki_core::inventory::InputIssue)
-pub zorki_core::coverage::Problem::Syntax
+pub zorki_core::coverage::Problem::MalformedSyntax
 pub zorki_core::coverage::Problem::UnavailableName
+pub zorki_core::coverage::Problem::UnsupportedSyntax
 impl core::clone::Clone for zorki_core::coverage::Problem
 pub fn zorki_core::coverage::Problem::clone(&self) -> Self
 impl core::cmp::Eq for zorki_core::coverage::Problem
@@ -840,6 +841,7 @@ impl core::marker::UnsafeUnpin for zorki_core::environment::ScopeKey
 impl core::panic::unwind_safe::RefUnwindSafe for zorki_core::environment::ScopeKey
 impl core::panic::unwind_safe::UnwindSafe for zorki_core::environment::ScopeKey
 pub struct zorki_core::environment::ScriptChange<'a>
+pub zorki_core::environment::ScriptChange::ambiguous: &'a [zorki_core::evidence::CodeEvidence]
 pub zorki_core::environment::ScriptChange::artifact: zorki_core::inventory::ArtifactIdRef<'a>
 pub zorki_core::environment::ScriptChange::capabilities: alloc::vec::Vec<zorki_core::environment::CapabilityChange>
 pub zorki_core::environment::ScriptChange::content: core::option::Option<zorki_core::environment::Change>
@@ -957,6 +959,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for zorki_core::evidence::Capabilit
 impl core::panic::unwind_safe::UnwindSafe for zorki_core::evidence::CapabilityEvidence
 pub enum zorki_core::evidence::CodeMatch
 pub zorki_core::evidence::CodeMatch::Absent
+pub zorki_core::evidence::CodeMatch::Ambiguous
 pub zorki_core::evidence::CodeMatch::NoSupportedScripts
 pub zorki_core::evidence::CodeMatch::Observed
 pub zorki_core::evidence::CodeMatch::Unknown
@@ -1229,6 +1232,7 @@ impl core::marker::UnsafeUnpin for zorki_core::evidence::Lines
 impl core::panic::unwind_safe::RefUnwindSafe for zorki_core::evidence::Lines
 impl core::panic::unwind_safe::UnwindSafe for zorki_core::evidence::Lines
 pub struct zorki_core::evidence::ScriptReview
+pub zorki_core::evidence::ScriptReview::ambiguous: alloc::vec::Vec<zorki_core::evidence::CodeEvidence>
 pub zorki_core::evidence::ScriptReview::evidence: alloc::vec::Vec<zorki_core::evidence::CodeEvidence>
 pub zorki_core::evidence::ScriptReview::language: zorki_core::evidence::Language
 pub zorki_core::evidence::ScriptReview::problem: core::option::Option<zorki_core::coverage::Problem>
@@ -2464,6 +2468,7 @@ impl<'a> zorki_core::skill_package::CapabilitySources<'a>
 pub fn zorki_core::skill_package::CapabilitySources<'a>::code_locations(&self) -> impl core::iter::traits::exact_size::ExactSizeIterator<Item = zorki_core::evidence::CodeLocation<'a>> + '_
 pub const fn zorki_core::skill_package::CapabilitySources<'a>::code_match(&self) -> zorki_core::evidence::CodeMatch
 pub fn zorki_core::skill_package::CapabilitySources<'a>::code_observations(&self) -> impl core::iter::traits::exact_size::ExactSizeIterator<Item = zorki_core::evidence::CodeObservation<'a>> + '_
+pub const fn zorki_core::skill_package::CapabilitySources<'a>::is_observed(&self) -> bool
 impl<'a> core::fmt::Debug for zorki_core::skill_package::CapabilitySources<'a>
 pub fn zorki_core::skill_package::CapabilitySources<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<'a> core::marker::Forget for zorki_core::skill_package::CapabilitySources<'a>
@@ -2530,7 +2535,7 @@ pub fn zorki_core::skill_package::PackageReport::directory_inspection(&self) -> 
 pub const fn zorki_core::skill_package::PackageReport::files(&self) -> &zorki_core::skill_package::PackageFiles
 pub fn zorki_core::skill_package::PackageReport::inspection_records(&self) -> impl core::iter::traits::iterator::Iterator<Item = zorki_core::coverage::InspectionRecord<'_>>
 pub const fn zorki_core::skill_package::PackageReport::manifest_id(&self) -> zorki_core::inventory::ArtifactIdRef<'_>
-pub fn zorki_core::skill_package::PackageReport::observed_capabilities(&self) -> impl core::iter::traits::exact_size::ExactSizeIterator<Item = zorki_core::skill_package::CapabilitySources<'_>>
+pub fn zorki_core::skill_package::PackageReport::matched_capabilities(&self) -> impl core::iter::traits::exact_size::ExactSizeIterator<Item = zorki_core::skill_package::CapabilitySources<'_>>
 pub const fn zorki_core::skill_package::PackageReport::outside(&self) -> core::option::Option<&zorki_core::skill_package::OutsideCode>
 pub fn zorki_core::skill_package::PackageReport::script_entries(&self) -> impl core::iter::traits::exact_size::ExactSizeIterator<Item = zorki_core::skill_package::ScriptEntry<'_>>
 pub const fn zorki_core::skill_package::PackageReport::skill(&self) -> &zorki_core::inventory::SkillId
@@ -2583,6 +2588,7 @@ pub zorki_core::skill_package::PackageSummary::unanalyzed: usize
 pub zorki_core::skill_package::PackageSummary::unavailable: usize
 pub zorki_core::skill_package::PackageSummary::unsupported: usize
 impl zorki_core::skill_package::PackageSummary
+pub const fn zorki_core::skill_package::PackageSummary::ambiguous_pairs(&self) -> usize
 pub fn zorki_core::skill_package::PackageSummary::code_skills(&self) -> impl core::iter::traits::iterator::Iterator<Item = (zorki_core::evidence::Capability, usize)> + '_
 pub const fn zorki_core::skill_package::PackageSummary::has_complete_scripts(&self) -> bool
 pub const fn zorki_core::skill_package::PackageSummary::is_limited(&self) -> bool

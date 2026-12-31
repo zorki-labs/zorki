@@ -66,11 +66,14 @@ pub(super) struct Capabilities<'a>(pub(super) &'a PackageReport);
 
 impl Serialize for Capabilities<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.observed_capabilities().map(|sources| CapabilityV1 {
+        serializer.collect_seq(self.0.matched_capabilities().map(|sources| CapabilityV1 {
             id: sources.capability.id(),
             text: TextV1::from(sources.text),
             code: match sources.code_match() {
                 CodeMatch::Observed => CodeV1::Observed {
+                    locations: CodeLocations(sources),
+                },
+                CodeMatch::Ambiguous => CodeV1::Ambiguous {
                     locations: CodeLocations(sources),
                 },
                 CodeMatch::Absent => CodeV1::Absent,
@@ -152,6 +155,7 @@ impl From<Lines> for ManifestLocation {
 #[serde(tag = "state", rename_all = "snake_case")]
 enum CodeV1<'a> {
     Observed { locations: CodeLocations<'a> },
+    Ambiguous { locations: CodeLocations<'a> },
     Absent,
     NoSupportedScripts,
     Unknown,

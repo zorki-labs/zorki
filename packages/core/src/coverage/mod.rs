@@ -124,8 +124,11 @@ pub enum Problem {
     Encoding,
     /// The file contained binary indicators.
     Binary,
-    /// A lexical construct or incomplete syntax prevented reliable continuation.
-    Syntax,
+    /// The text cannot be complete, valid source, such as an unclosed string.
+    MalformedSyntax,
+    /// Analysis stopped at a construct the analyzer does not interpret. The rest
+    /// of the text was not checked for errors.
+    UnsupportedSyntax,
     /// The analyzer's token or nesting bound was reached.
     Budget,
 }
@@ -139,7 +142,8 @@ impl fmt::Display for Problem {
             }
             Self::Encoding => out.write_str("Unsupported or invalid text encoding"),
             Self::Binary => out.write_str("Binary or unsupported control bytes"),
-            Self::Syntax => out.write_str("Unsupported or incomplete syntax"),
+            Self::MalformedSyntax => out.write_str("Malformed or incomplete syntax"),
+            Self::UnsupportedSyntax => out.write_str("Unsupported syntax"),
             Self::Budget => out.write_str("Script analysis limit reached"),
         }
     }

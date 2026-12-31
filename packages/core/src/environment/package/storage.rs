@@ -4,7 +4,7 @@ use crate::analysis::{MANIFEST_CAPABILITY_VERSION, SCRIPT_EVIDENCE_VERSION};
 use crate::base::{ArtifactIdRef, Fingerprint, Language, SkillId, bounded};
 use crate::coverage::CodeCoverage;
 use crate::environment::{BaselineError, SkillState};
-use crate::evidence::{Capability, TextEvidence};
+use crate::evidence::{Capability, CodeEvidence, TextEvidence};
 use crate::skill_package::{PackageFiles, ScriptOutcome};
 
 use super::PackageObservation;
@@ -47,6 +47,9 @@ pub(super) struct StoredScript {
     pub(super) fingerprint: Fingerprint,
     #[serde(deserialize_with = "bounded::vector::<_, _, 32>")]
     pub(super) code: Vec<Box<str>>,
+    /// Candidates that neither confirm nor rule out a capability.
+    #[serde(deserialize_with = "bounded::vector::<_, _, 32>")]
+    pub(super) ambiguous: Vec<Box<str>>,
 }
 
 impl PackageProjection {
@@ -63,7 +66,7 @@ impl PackageProjection {
             };
             let mut direct = Vec::new();
             let mut examples = Vec::new();
-            for source in package.observed_capabilities() {
+            for source in package.matched_capabilities() {
                 match source.text {
                     TextEvidence::Direct(_) => direct.push(source.capability.id().into()),
                     TextEvidence::ExampleOnly(_) => examples.push(source.capability.id().into()),
@@ -82,17 +85,11 @@ impl PackageProjection {
                     let fingerprint = observation
                         .fingerprint(artifact)
                         .ok_or(BaselineError::Partial)?;
-                    let mut code: Vec<Box<str>> = report
-                        .evidence
-                        .iter()
-                        .map(|item| item.capability.id().into())
-                        .collect();
-                    code.sort_unstable();
-                    code.dedup();
                     scripts.push(StoredScript {
                         path: artifact.relative_path().into(),
                         fingerprint,
-                        code,
+                        code: capability_ids(&report.evidence),
+                        ambiguous: capability_ids(&report.ambiguous),
                     });
                 }
             }
@@ -162,14 +159,29 @@ impl PackageProjection {
                             .and_then(Language::from_filename)
                             .is_none())
                     || !valid_ids(&script.code, same_analyzer)
+                    || !valid_ids(&script.ambiguous, same_analyzer)
+                    || script
+                        .ambiguous
+                        .iter()
+                        .any(|id| script.code.binary_search(id).is_ok())
                 {
                     return Err(BaselineError::Invalid);
                 }
-                records += 1 + script.code.len();
+                records += 1 + script.code.len() + script.ambiguous.len();
             }
         }
         Ok(records)
     }
+}
+
+fn capability_ids(evidence: &[CodeEvidence]) -> Vec<Box<str>> {
+    let mut ids: Vec<Box<str>> = evidence
+        .iter()
+        .map(|item| item.capability.id().into())
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
 }
 
 fn valid_version(version: &str, prefix: &str) -> bool {

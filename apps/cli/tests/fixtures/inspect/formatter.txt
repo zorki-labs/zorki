@@ -1,6 +1,6 @@
 ZORKI | Inspect
   report-format · 1 body reviewed · 1 script inspected · 0 security findings
-  Ruleset skills-v3 · Script analyzer packages-v3
+  Ruleset skills-v3 · Script analyzer packages-v4
 
   CAP-001  Network access
     Code          scripts/format.py:2

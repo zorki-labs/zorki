@@ -61,7 +61,7 @@ pub fn observe(case: &Case) -> Outcome {
 }
 
 fn record_pairs(package: &PackageReport, id: &str, output: &mut Outcome) {
-    for source in package.observed_capabilities() {
+    for source in package.matched_capabilities() {
         if source.code_match() != CodeMatch::Observed {
             continue;
         }

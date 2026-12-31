@@ -7,10 +7,10 @@ use crate::coverage::{CodeCoverage, InspectionKind, InspectionOutcome};
 use crate::environment::compare::SourceComparison;
 use crate::environment::{Area, Change, Gap, Reason, SkillChange, SkillField, SkillState};
 use crate::evidence::{Capability, CodeEvidence, CodeMatch, TextEvidence};
-use crate::skill_package::{PackageReport, ScriptOutcome};
+use crate::skill_package::{CapabilitySources, PackageReport, ScriptOutcome};
 
 use super::PackageObservation;
-use super::storage::{PackageProjection, StoredPackage};
+use super::storage::{PackageProjection, StoredPackage, StoredScript};
 
 /// Independent sources of capability evidence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -30,7 +30,7 @@ pub struct CapabilityChange {
     pub capability: Capability,
     /// Evidence source compared.
     pub source: CapabilitySource,
-    /// Added, removed, or unknown under incomplete coverage.
+    /// Added, removed, or unknown under incomplete coverage or ambiguous evidence.
     pub change: Change,
 }
 
@@ -45,6 +45,28 @@ pub struct ScriptChange<'a> {
     pub capabilities: Vec<CapabilityChange>,
     /// Current observations and their current physical lines.
     pub evidence: &'a [CodeEvidence],
+    /// Current candidates whose tracked name may have been reassigned.
+    pub ambiguous: &'a [CodeEvidence],
+}
+
+/// Evidence for one capability on one side of a comparison.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Presence {
+    Absent,
+    Ambiguous,
+    Observed,
+}
+
+impl Presence {
+    fn new(observed: bool, ambiguous: bool) -> Self {
+        if observed {
+            Self::Observed
+        } else if ambiguous {
+            Self::Ambiguous
+        } else {
+            Self::Absent
+        }
+    }
 }
 
 /// One changed or incompletely assessed Skill, including package evidence.
@@ -330,19 +352,26 @@ impl<'a> FileComparison<'a> {
                 (None, None) if new.is_some() => Some(Change::Unknown),
                 (None, None) => continue,
             };
-            let (evidence, complete) = match new {
+            let (evidence, ambiguous, complete) = match new {
                 Some(outcome @ ScriptOutcome::Inspected(review)) if digest.is_some() => (
                     &*review.evidence,
+                    &*review.ambiguous,
                     outcome.inspection_outcome().is_completed(),
                 ),
-                _ => (&[][..], covered_absence),
+                _ => (&[][..], &[][..], covered_absence),
             };
             let capabilities = if self.comparable {
                 Capability::ALL
                     .into_iter()
                     .filter_map(|capability| {
-                        let previously = old.is_some_and(|file| has_id(&file.code, capability));
-                        let currently = evidence.iter().any(|item| item.capability == capability);
+                        let previously = Presence::new(
+                            old.is_some_and(|file| has_id(&file.code, capability)),
+                            old.is_some_and(|file| has_id(&file.ambiguous, capability)),
+                        );
+                        let currently = Presence::new(
+                            evidence.iter().any(|item| item.capability == capability),
+                            ambiguous.iter().any(|item| item.capability == capability),
+                        );
                         capability_change(
                             capability,
                             CapabilitySource::Code,
@@ -362,6 +391,7 @@ impl<'a> FileComparison<'a> {
                     content,
                     capabilities,
                     evidence,
+                    ambiguous,
                 });
             }
         }
@@ -403,15 +433,20 @@ fn compare_capabilities(
     for capability in Capability::ALL {
         let current = new.map(|package| package.sources(capability));
         if versions.code_comparable {
-            let before = old.is_some_and(|package| {
-                package
-                    .scripts
-                    .iter()
-                    .any(|file| has_id(&file.code, capability))
-            });
-            let after = current
-                .as_ref()
-                .is_some_and(|sources| sources.code_match() == CodeMatch::Observed);
+            let stored = |ids: fn(&StoredScript) -> &[Box<str>]| {
+                old.is_some_and(|package| {
+                    package
+                        .scripts
+                        .iter()
+                        .any(|file| has_id(ids(file), capability))
+                })
+            };
+            let before = Presence::new(stored(|file| &file.code), stored(|file| &file.ambiguous));
+            let after = match current.as_ref().map(CapabilitySources::code_match) {
+                Some(CodeMatch::Observed) => Presence::Observed,
+                Some(CodeMatch::Ambiguous) => Presence::Ambiguous,
+                _ => Presence::Absent,
+            };
             changes.extend(capability_change(
                 capability,
                 CapabilitySource::Code,
@@ -438,16 +473,16 @@ fn compare_capabilities(
             changes.extend(capability_change(
                 capability,
                 CapabilitySource::Instruction,
-                before_direct,
-                direct,
+                Presence::new(before_direct, false),
+                Presence::new(direct, false),
                 covered,
                 addition,
             ));
             changes.extend(capability_change(
                 capability,
                 CapabilitySource::Example,
-                before_example,
-                example,
+                Presence::new(before_example, false),
+                Presence::new(example, false),
                 covered,
                 addition,
             ));
@@ -464,15 +499,18 @@ fn has_id(ids: &[Box<str>], capability: Capability) -> bool {
 fn capability_change(
     capability: Capability,
     source: CapabilitySource,
-    before: bool,
-    after: bool,
+    before: Presence,
+    after: Presence,
     covered: bool,
     addition: Change,
 ) -> Option<CapabilityChange> {
     let change = match (before, after) {
-        (false, true) => addition,
-        (true, false) if covered => Change::Removed,
-        (true, false) => Change::Unknown,
+        (Presence::Absent, Presence::Observed) => addition,
+        (Presence::Observed, Presence::Absent) if covered => Change::Removed,
+        (Presence::Observed, Presence::Absent)
+        | (Presence::Ambiguous, Presence::Observed)
+        | (Presence::Observed | Presence::Absent, Presence::Ambiguous) => Change::Unknown,
+        // Unchanged evidence, or a candidate that disappeared without being confirmed.
         _ => return None,
     };
     Some(CapabilityChange {

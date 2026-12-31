@@ -207,7 +207,7 @@
         "manifest_unavailable"
       ]
     },
-    "scriptReason": {
+    "skippedScriptReason": {
       "enum": [
         "not_checked",
         "missing",
@@ -220,7 +220,13 @@
         "entry_limit",
         "unsupported_encoding",
         "binary",
-        "syntax",
+        "analyzer_timeout"
+      ]
+    },
+    "incompleteScriptReason": {
+      "enum": [
+        "malformed_syntax",
+        "unsupported_syntax",
         "analyzer_limit"
       ]
     },
@@ -301,9 +307,7 @@
                 "incomplete"
               ]
             },
-            "reason": {
-              "$ref": "#/$defs/scriptReason"
-            }
+            "reason": true
           },
           "required": [
             "scope",
@@ -314,6 +318,29 @@
           "allOf": [
             {
               "$ref": "#/$defs/withheldPathRule"
+            },
+            {
+              "if": {
+                "properties": {
+                  "state": {
+                    "const": "skipped"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "reason": {
+                    "$ref": "#/$defs/skippedScriptReason"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "reason": {
+                    "$ref": "#/$defs/incompleteScriptReason"
+                  }
+                }
+              }
             }
           ]
         },
@@ -699,7 +726,10 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "const": "observed"
+              "enum": [
+                "observed",
+                "ambiguous"
+              ]
             },
             "locations": {
               "type": "array",

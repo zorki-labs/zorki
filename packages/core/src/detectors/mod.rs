@@ -13,10 +13,18 @@ use crate::evidence::{Capability, CodeEvidence, Lines, ScriptReview};
 
 pub(crate) const MAX_TOKENS: usize = 32_768;
 
+/// Matches in one script, in source order.
 #[derive(Default)]
-struct ScriptEvidence([[usize; 3]; Capability::ALL.len()]);
+struct ScriptEvidence {
+    observed: Matches,
+    /// Operations whose tracked name may have been reassigned.
+    candidates: Matches,
+}
 
-impl ScriptEvidence {
+#[derive(Clone, Copy, Default)]
+struct Matches([[usize; 3]; Capability::ALL.len()]);
+
+impl Matches {
     fn record(&mut self, capability: Capability, line: usize) {
         let [first, last, additional] = &mut self.0[capability as usize];
         if *first == 0 {
@@ -28,8 +36,12 @@ impl ScriptEvidence {
         }
     }
 
-    fn finish(self, language: Language, problem: Option<Problem>) -> ScriptReview {
-        let evidence = Capability::ALL
+    fn contains(&self, capability: Capability) -> bool {
+        self.0[capability as usize][0] != 0
+    }
+
+    fn evidence(self) -> Vec<CodeEvidence> {
+        Capability::ALL
             .into_iter()
             .zip(self.0)
             .filter_map(|(capability, [first, _, additional])| {
@@ -38,10 +50,26 @@ impl ScriptEvidence {
                     lines: Lines { first, additional },
                 })
             })
-            .collect();
+            .collect()
+    }
+}
+
+impl ScriptEvidence {
+    fn record(&mut self, capability: Capability, line: usize) {
+        self.observed.record(capability, line);
+    }
+
+    fn record_candidate(&mut self, capability: Capability, line: usize) {
+        self.candidates.record(capability, line);
+    }
+
+    fn finish(self, language: Language, problem: Option<Problem>) -> ScriptReview {
+        let mut ambiguous = self.candidates.evidence();
+        ambiguous.retain(|item| !self.observed.contains(item.capability));
         ScriptReview {
             language,
-            evidence,
+            evidence: self.observed.evidence(),
+            ambiguous,
             problem,
         }
     }

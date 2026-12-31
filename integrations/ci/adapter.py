@@ -222,6 +222,7 @@ class Summary:
     partial: int = 0
     findings: int = 0
     capabilities: int = 0
+    ambiguous: int = 0
     gaps: int = 0
     failures: Counter[str] = field(default_factory=Counter)
 
@@ -232,6 +233,9 @@ class Summary:
         self.partial += status == "partial"
         self.findings += report["summary"]["findings"]
         self.capabilities += report["summary"]["observed_capabilities"]
+        self.ambiguous += sum(
+            item["code"]["state"] == "ambiguous" for item in report["capabilities"]
+        )
         self.gaps += len(report["coverage"]["gaps"])
 
     def finish(self):
@@ -253,6 +257,7 @@ class Summary:
             ("Failed", failed),
             ("Security findings", self.findings),
             ("Capability observations", self.capabilities),
+            ("Ambiguous candidates", self.ambiguous),
             ("Coverage gaps", self.gaps),
             ("Result", result),
         ]:

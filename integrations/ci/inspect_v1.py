@@ -58,6 +58,14 @@ def consistent_paths(gaps, capabilities, inspected):
     )
 
 
+def is_observed(capability):
+    """Ambiguous candidates are listed without counting as observations."""
+    return (
+        capability["text"]["state"] not in ("unknown", "absent")
+        or capability["code"]["state"] == "observed"
+    )
+
+
 def check_semantics(report, exit_status):
     summary = report["summary"]
     coverage = report["coverage"]
@@ -94,7 +102,7 @@ def check_semantics(report, exit_status):
         coverage["body"] != "unavailable" or bool(manifest_reasons),
         summary["findings"] == len(findings),
         body_reviewed or not findings,
-        summary["observed_capabilities"] == len(capabilities),
+        summary["observed_capabilities"] == sum(map(is_observed, capabilities)),
         len({item["id"] for item in capabilities}) == len(capabilities),
         summary["scripts_incomplete"] <= inspected,
         summary["scripts_incomplete"] == sum(gap["state"] == "incomplete" for gap in script_gaps),
@@ -125,8 +133,8 @@ def check_semantics(report, exit_status):
             body_reviewed or text["state"] in ("unknown", "absent"),
             (text["state"] == "unknown") == bool(manifest_reasons),
             text["state"] != "unknown" or text["reason"] in manifest_reasons,
-            text["state"] not in ("unknown", "absent") or code["state"] == "observed",
-            code["state"] != "observed" or (
+            is_observed(item) or code["state"] == "ambiguous",
+            code["state"] not in ("observed", "ambiguous") or (
                 inspected > 0 and len(code["locations"]) <= inspected
             ),
             code["state"] != "absent" or code_coverage == "complete",

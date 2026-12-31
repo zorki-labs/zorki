@@ -184,6 +184,46 @@ fn distinguishes_example_and_direct_evidence_without_code_matches() {
 }
 
 #[test]
+fn lists_ambiguous_candidates_without_counting_them() {
+    let candidate = || {
+        script(
+            "scripts/fetch.sh",
+            b"test -x fetch || curl() { true; }\ncurl docs.invalid/PRIVATE_URL\nprintf `date`\n",
+        )
+    };
+    let report = document(&selected(
+        ReviewBuilder::default(),
+        b"Format the report.",
+        PackageFiles::Listed(vec![candidate()]),
+    ));
+    let location = json!({"path": "scripts/fetch.sh", "first_line": 2, "additional_lines": 0});
+    assert_eq!(
+        report["capabilities"],
+        json!([{
+            "id": "CAP-001",
+            "text": {"state": "absent"},
+            "code": {"state": "ambiguous", "locations": [location]}
+        }])
+    );
+    assert_eq!(report["summary"]["observed_capabilities"], 0);
+    assert_eq!(
+        report["coverage"]["gaps"],
+        json!([{"scope": "script", "path": "scripts/fetch.sh", "state": "incomplete", "reason": "unsupported_syntax"}])
+    );
+
+    let mixed = document(&selected(
+        ReviewBuilder::default(),
+        b"Format the report.",
+        PackageFiles::Listed(vec![candidate(), script("scripts/get.sh", SCRIPT)]),
+    ));
+    let code = &mixed["capabilities"][0]["code"];
+    assert_eq!(code["state"], "observed");
+    assert_eq!(code["locations"].as_array().unwrap().len(), 1);
+    assert_eq!(code["locations"][0]["path"], "scripts/get.sh");
+    assert_eq!(mixed["summary"]["observed_capabilities"], 1);
+}
+
+#[test]
 fn separates_directory_gaps_skips_and_incomplete_scripts() {
     let inspection = selected(
         ReviewBuilder::default(),
@@ -220,7 +260,7 @@ fn separates_directory_gaps_skips_and_incomplete_scripts() {
         json!([
             {"scope": "script", "path": null, "path_withheld": true, "state": "skipped", "reason": "unsafe_entry"},
             {"scope": "script", "path": "scripts/missing.sh", "state": "skipped", "reason": "unreadable"},
-            {"scope": "script", "path": "scripts/partial.sh", "state": "incomplete", "reason": "syntax"}
+            {"scope": "script", "path": "scripts/partial.sh", "state": "incomplete", "reason": "malformed_syntax"}
         ])
     );
     assert_eq!(report["summary"]["scripts_inspected"], 1);

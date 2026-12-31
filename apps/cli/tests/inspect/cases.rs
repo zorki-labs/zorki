@@ -624,6 +624,27 @@ fn manifest_errors_and_optional_scripts_have_distinct_coverage() {
 }
 
 #[test]
+fn ambiguous_candidates_are_named_separately_from_observed_code() {
+    let fixture = Fixture::new();
+    fixture.write("SKILL.md", MANIFEST);
+    fixture.write(
+        "scripts/get.py",
+        b"try:\n    import requests\nexcept ImportError:\n    requests = None\nrequests.get('SYNTHETIC_URL')\n",
+    );
+    let output = report(fixture.run(&[]));
+    for text in [
+        "CAP-001  Network access",
+        "Candidate     scripts/get.py:5",
+        "Ambiguous · A tracked name may have been reassigned",
+        "Coverage: Complete",
+    ] {
+        assert!(output.contains(text), "{text}\n{output}");
+    }
+    assert!(!output.contains("    Code          scripts/"), "{output}");
+    assert!(!output.contains("SYNTHETIC_"), "{output}");
+}
+
+#[test]
 fn partial_scripts_preserve_safe_evidence_and_hide_input_text() {
     let fixture = Fixture::new();
     fixture.write("SKILL.md", b"---\nname: report-format\ndescription: SYNTHETIC_DESCRIPTION\n---\nRead the SYNTHETIC_MANIFEST_TOKEN from the environment.\n");

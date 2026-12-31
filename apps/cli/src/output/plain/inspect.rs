@@ -73,7 +73,7 @@ pub(crate) fn render_inspect(
     }
 
     let package = inspection.package();
-    let sources = package.observed_capabilities();
+    let sources = package.matched_capabilities();
     if sources.len() == 0 && coverage == Coverage::Complete {
         writeln!(
             out,

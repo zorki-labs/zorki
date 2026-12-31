@@ -90,14 +90,14 @@ pub(super) fn check(inventory: &Inventory, review: &ReviewReport) -> Result<(), 
                     _ => None,
                 })
                 .collect();
-            for source in package.observed_capabilities() {
+            for source in package.matched_capabilities() {
                 for entry in source.code_observations() {
                     let script = entry
                         .artifact
                         .and_then(|artifact| scripts.get(&artifact))
                         .ok_or("code observation lacks a known inspected artifact")?;
                     if entry.lines.first == 0
-                        || !script.evidence.iter().any(|item| {
+                        || !script.evidence.iter().chain(&script.ambiguous).any(|item| {
                             item.capability == entry.capability && item.lines == entry.lines
                         })
                     {

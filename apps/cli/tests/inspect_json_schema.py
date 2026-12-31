@@ -158,7 +158,7 @@ def assert_rejected_limited_examples(limited):
     gap = ("coverage", "gaps", 1)
     for document in (
         mutate(limited, ("coverage", "gaps"), []),
-        mutate(limited, (*gap, "reason"), "syntax"),
+        mutate(limited, (*gap, "reason"), "unsupported_syntax"),
         mutate(limited, (*gap, "state"), "skipped"),
     ):
         assert not VALIDATOR.is_valid(document)
@@ -175,6 +175,49 @@ def assert_rejected_limited_examples(limited):
         except InvalidReport:
             continue
         raise AssertionError("Inconsistent limited coverage was accepted.")
+
+
+def assert_rejected_ambiguous_examples(ambiguous):
+    code = ("capabilities", 0, "code")
+    for document in (
+        mutate(ambiguous, (*code, "locations"), []),
+        mutate(ambiguous, (*code, "locations"), remove=True),
+        mutate(ambiguous, (*code, "state"), "unknown"),
+    ):
+        assert not VALIDATOR.is_valid(document)
+    counted = mutate(ambiguous, ("summary", "observed_capabilities"), 1)
+    confirmed = mutate(ambiguous, (*code, "state"), "observed")
+    instructed = mutate(ambiguous, ("capabilities", 0, "text"), {
+        "state": "direct",
+        "instruction": {"path": "SKILL.md", "first_line": 5, "additional_lines": 0},
+    })
+    uninspected = mutate(ambiguous, ("summary", "scripts_inspected"), 0)
+    for document in (counted, confirmed, instructed, uninspected):
+        assert VALIDATOR.is_valid(document)
+        try:
+            validate_stdout((json.dumps(document) + "\n").encode(), 0)
+        except InvalidReport:
+            continue
+        raise AssertionError("Inconsistent ambiguous evidence was accepted.")
+    instructed["summary"]["observed_capabilities"] = 1
+    validate_stdout((json.dumps(instructed) + "\n").encode(), 0)
+
+
+def assert_script_reasons(interrupted):
+    """The state of a script gap determines which reasons are possible."""
+    skipped, incomplete = (
+        ("coverage", "gaps", index, "reason") for index in (0, 1)
+    )
+    for reason in ("malformed_syntax", "unsupported_syntax", "analyzer_limit"):
+        assert VALIDATOR.is_valid(mutate(interrupted, incomplete, reason)), reason
+        assert not VALIDATOR.is_valid(mutate(interrupted, skipped, reason)), reason
+    # No current analyzer has a time limit. The code is reserved in v1.
+    for reason in ("file_limit", "binary", "unsupported_encoding", "analyzer_timeout"):
+        document = mutate(interrupted, skipped, reason)
+        validate_stdout((json.dumps(document) + "\n").encode(), 1)
+        assert not VALIDATOR.is_valid(mutate(interrupted, incomplete, reason)), reason
+    for path in (skipped, incomplete):
+        assert not VALIDATOR.is_valid(mutate(interrupted, path, "syntax"))
 
 
 def assert_rejected_paths(limited, outside):
@@ -332,6 +375,37 @@ def check_cli(binary, root, examples_dir):
     assert unmatched["capabilities"][0]["code"] == {"state": "unknown"}
     assert_rejected_limited_examples(limited)
 
+    # The names and reasons come from synthetic code. Its text stays out of the report.
+    optional = (b"try:\n    import requests\nexcept ImportError:\n    requests = None\n"
+                b"requests.get('PRIVATE_URL')\n")
+    ambiguous, _ = report(synthetic_package(root, "ambiguous", scripts={"get.py": optional}), 0)
+    assert ambiguous["coverage"]["status"] == "complete"
+    assert ambiguous["summary"]["observed_capabilities"] == 0
+    assert ambiguous["capabilities"] == [{
+        "id": "CAP-001", "text": {"state": "absent"},
+        "code": {"state": "ambiguous", "locations": [
+            {"path": "scripts/get.py", "first_line": 5, "additional_lines": 0}
+        ]},
+    }]
+    assert_rejected_ambiguous_examples(ambiguous)
+    mixed, _ = report(synthetic_package(root, "mixed", scripts={
+        "format.py": NETWORK, "get.py": optional + b"print(f'PRIVATE_{1}')\n",
+        "long.py": b"pass;" * 20_000, "date.sh": b"printf `date`\n",
+    }), 1)
+    assert mixed["capabilities"] == complete["capabilities"]
+    assert mixed["coverage"]["gaps"] == [
+        {"scope": "script", "path": f"scripts/{name}", "state": "incomplete", "reason": reason}
+        for name, reason in (("date.sh", "unsupported_syntax"), ("get.py", "unsupported_syntax"),
+                             ("long.py", "analyzer_limit"))
+    ]
+    uncertain, _ = report(synthetic_package(root, "uncertain", MANIFEST + direct, scripts={
+        "get.py": optional + b"print('PRIVATE_PARSER\n", "run.js": b"fetch('PRIVATE_URL')\n",
+    }), 1)
+    assert uncertain["coverage"]["code"] == "partial"
+    assert uncertain["summary"]["observed_capabilities"] == 1
+    assert uncertain["capabilities"][0]["text"]["state"] == "direct"
+    assert uncertain["capabilities"][0]["code"]["state"] == "ambiguous"
+
     elsewhere = synthetic_package(root, "elsewhere", scripts={"format.py": NETWORK})
     for name in ("run.py", "src/index.ts", "assets/PRIVATE_LOGO.png", "node_modules/PRIVATE_LIB.js"):
         (elsewhere / name).parent.mkdir(exist_ok=True)
@@ -387,9 +461,11 @@ def check_cli(binary, root, examples_dir):
     assert interrupted["summary"]["scripts_incomplete"] == 1
     assert interrupted["coverage"]["gaps"] == [
         {"scope": "script", "path": "scripts/big.py", "state": "skipped", "reason": "file_limit"},
-        {"scope": "script", "path": "scripts/short.sh", "state": "incomplete", "reason": "syntax"},
+        {"scope": "script", "path": "scripts/short.sh", "state": "incomplete",
+         "reason": "malformed_syntax"},
     ]
     assert interrupted["capabilities"][0]["code"]["state"] == "observed"
+    assert_script_reasons(interrupted)
 
     if os.name == "posix":
         linked = synthetic_package(root, "linked")

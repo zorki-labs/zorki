@@ -51,7 +51,15 @@ pub(super) fn render_observations(
         "\n  {count} code {} to review",
         plural(count, "capability", "capabilities")
     )?;
-    if count == 0 && summary.has_complete_scripts() {
+    let ambiguous = summary.ambiguous_pairs();
+    if ambiguous != 0 {
+        writeln!(
+            out,
+            "  {ambiguous} ambiguous {}",
+            plural(ambiguous, "candidate", "candidates")
+        )?;
+    }
+    if count == 0 && ambiguous == 0 && summary.has_complete_scripts() {
         writeln!(
             out,
             "  No supported operations recognized in the inspected scripts."
@@ -80,7 +88,7 @@ pub(super) fn render_observations(
         .map(|group| group.name.as_str())
         .collect();
     for entry in packages.packages() {
-        let sources = entry.observed_capabilities();
+        let sources = entry.matched_capabilities();
         if sources.len() == 0 {
             continue;
         }
@@ -123,8 +131,12 @@ pub(super) fn render_sources(
     out: &mut impl Write,
     sources: &CapabilitySources<'_>,
 ) -> io::Result<()> {
+    let kind = match sources.code_match() {
+        CodeMatch::Ambiguous => "Candidate",
+        _ => "Code",
+    };
     for location in sources.code_locations() {
-        reference(out, "Code", &safe_text(location.path), location.lines)?;
+        reference(out, kind, &safe_text(location.path), location.lines)?;
     }
     match sources.text {
         TextEvidence::Unknown(_) => writeln!(out, "    Instructions  Unknown")?,
@@ -149,6 +161,9 @@ pub(super) fn render_sources(
     }
     let message = match sources.code_match() {
         CodeMatch::Observed => return Ok(()),
+        CodeMatch::Ambiguous => {
+            "Code          Ambiguous · A tracked name may have been reassigned before this call"
+        }
         CodeMatch::Absent => {
             "No matching operation recognized in the inspected scripts. Other implementations remain possible."
         }
