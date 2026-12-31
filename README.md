@@ -28,8 +28,8 @@ sh examples/demo.sh changes
       Check why the updated script needs network access.
 ```
 
-Ask why the local formatter now needs a network request. The report points
-to the code and leaves execution and data transfer unknown.
+The report points to the network call added in the script. Execution and
+data transfer remain unknown.
 
 The demo uses temporary data and runs offline after the build. It needs no
 assistant, MCP server or account. [Browse the runnable examples](examples/README.md).
