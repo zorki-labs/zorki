@@ -43,8 +43,10 @@ Follow the deployment owner's incident procedure for any required notices.
   contents. The picker sends selected bytes to the authenticated loopback
   service, which applies the same format rules as the CLI. Display labels
   are sanitized separately.
-- Validate UTF-8 and TOML or JSON. Reject
-  malformed supported settings and abort a diff if either snapshot fails.
+- Validate UTF-8 and TOML or JSON. Reject malformed supported settings and
+  repeated keys in the JSON root, the `mcpServers` object, or a server object.
+  The duplicate-key diagnostic omits the repeated name and its values.
+  Abort a diff if either snapshot fails.
 - Project server and tool identifiers, bounded source metadata, setting
   identities, booleans, transport categories, and structured warnings.
   Unknown setting names are omitted. Raw configuration, commands, arguments,

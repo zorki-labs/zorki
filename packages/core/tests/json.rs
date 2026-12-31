@@ -1,6 +1,38 @@
 use zorki_core::mcp::{ErrorKind, Format, Setting, Source, Transport, Warning, diff, scan};
 
 #[test]
+fn json_adapters_reject_repeated_keys_in_every_projected_object() {
+    for format in [Format::CursorJson, Format::ClaudeCodeJson] {
+        for document in [
+            br#"{"mcpServers":{},"mcpServers":{"synthetic_name":{}}}"#.as_slice(),
+            br#"{"mcpServers":{"synthetic_name":{},"synthetic\u005fname":{}}}"#,
+            br#"{"mcpServers":{"synthetic_name":{"command":"synthetic_first","command":"synthetic_last"}}}"#,
+        ] {
+            let failure = scan(Source::new(format, "example.json", document)).unwrap_err();
+            assert_eq!(failure.kind, ErrorKind::DuplicateJsonKey);
+            assert!(failure.to_string().contains("duplicate key in JSON object"));
+            assert!(!format!("{failure:?} {failure}").contains("synthetic_"));
+        }
+    }
+}
+
+#[test]
+fn json_adapters_do_not_inspect_keys_inside_ignored_values() {
+    let document = br#"{
+        "mcpServers":{"example":{"command":"synthetic_command","env":{"synthetic_key":1,"synthetic_key":2}}},
+        "other":{"synthetic_key":1,"synthetic_key":2}
+    }"#;
+    for format in [Format::CursorJson, Format::ClaudeCodeJson] {
+        let report = scan(Source::new(format, "example.json", document)).unwrap();
+        assert_eq!(
+            report.after().servers["example"].transport,
+            Transport::Stdio
+        );
+        assert!(!format!("{report:?}").contains("synthetic_"));
+    }
+}
+
+#[test]
 fn cursor_projects_command_and_generic_remote_without_inventing_enabled_tools() {
     let report = scan(Source::new(
         Format::CursorJson,

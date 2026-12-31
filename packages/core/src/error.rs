@@ -37,6 +37,8 @@ pub enum ErrorKind {
         /// Column reported by the parser.
         column: usize,
     },
+    /// An inspected JSON object contains a repeated member name.
+    DuplicateJsonKey,
     /// The two inputs describe different assistant formats.
     DifferentFormats,
     /// A supported setting has an unexpected type.
@@ -74,6 +76,7 @@ impl fmt::Display for ErrorKind {
             ErrorKind::InvalidJson { line, column } => {
                 write!(out, "invalid JSON at line {line}, column {column}")
             }
+            ErrorKind::DuplicateJsonKey => out.write_str("duplicate key in JSON object"),
             ErrorKind::DifferentFormats => out.write_str("source formats do not match"),
             ErrorKind::InvalidSetting { server, setting } => {
                 let (key, expected) = match setting {

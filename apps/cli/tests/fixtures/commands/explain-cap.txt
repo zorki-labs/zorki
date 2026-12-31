@@ -1,7 +1,7 @@
 CAP-001 · Network access
   Type        Capability
   Ruleset     skills-v3
-  Scripts     packages-v2
+  Scripts     packages-v3
 
   Action
     Access a network resource.

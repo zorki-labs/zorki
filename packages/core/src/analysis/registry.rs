@@ -15,7 +15,7 @@ use crate::rules::{RULESET, RuleSource};
 use super::report::AnalyzerOutput;
 
 pub(crate) const MANIFEST_CAPABILITY_VERSION: &str = "manifest-cap-v1";
-pub(crate) const SCRIPT_EVIDENCE_VERSION: &str = "packages-v2";
+pub(crate) const SCRIPT_EVIDENCE_VERSION: &str = "packages-v3";
 
 /// Stable identities of the built-in analyzers.
 #[cfg(test)]

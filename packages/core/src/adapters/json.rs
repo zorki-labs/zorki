@@ -1,11 +1,32 @@
 use std::collections::BTreeMap;
+use std::fmt;
 
+use serde::de::{Deserializer, MapAccess, Visitor};
 use serde_json::value::RawValue;
 
 use crate::error::ErrorKind;
 use crate::model::{Server, Setting, Snapshot, Source, SourceRole, Transport, Warning};
 
 type Object<'a> = BTreeMap<String, &'a RawValue>;
+
+struct UniqueObject;
+
+impl<'a> Visitor<'a> for UniqueObject {
+    type Value = Option<Object<'a>>;
+
+    fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str("a JSON object")
+    }
+
+    fn visit_map<A: MapAccess<'a>>(self, mut entries: A) -> Result<Self::Value, A::Error> {
+        let mut fields = BTreeMap::new();
+        let mut duplicate = false;
+        while let Some((key, value)) = entries.next_entry()? {
+            duplicate |= fields.insert(key, value).is_some();
+        }
+        Ok((!duplicate).then_some(fields))
+    }
+}
 
 pub(super) fn parse(
     source: &Source<'_>,
@@ -56,7 +77,11 @@ fn object<'a>(
     if !value.get().starts_with('{') {
         return Err(invalid_setting(setting, server));
     }
-    serde_json::from_str(value.get()).map_err(syntax_error)
+    let mut parser = serde_json::Deserializer::from_str(value.get());
+    parser
+        .deserialize_map(UniqueObject)
+        .map_err(syntax_error)?
+        .ok_or(ErrorKind::DuplicateJsonKey)
 }
 
 fn parse_server(

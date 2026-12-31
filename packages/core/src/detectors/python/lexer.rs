@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use super::MAX_NESTING;
 use crate::coverage::Problem;
 use crate::detectors::MAX_TOKENS;
@@ -7,6 +9,7 @@ pub(super) enum Kind<'a> {
     Name(&'a str),
     Text(Option<&'a str>),
     Symbol(u8),
+    Walrus,
     Break { newline: bool },
 }
 
@@ -56,6 +59,10 @@ pub(super) fn lex(text: &str) -> (Vec<Token<'_>>, Option<Problem>) {
                 Kind::Break { newline: true }
             }
             b';' if stack.is_empty() => Kind::Break { newline: false },
+            b':' if source.get(cursor) == Some(&b'=') => {
+                cursor += 1;
+                Kind::Walrus
+            }
             _ => {
                 let mut quote_at = start;
                 let mut prefixed = false;
@@ -193,12 +200,291 @@ pub(super) fn kind<'a>(tokens: &[Token<'a>], index: usize) -> Option<Kind<'a>> {
 
 pub(super) fn argument_end(tokens: &[Token<'_>], mut index: usize, end: usize) -> usize {
     while index < end {
-        if tokens[index].kind == Kind::Symbol(b',') {
-            break;
+        match tokens[index].kind {
+            Kind::Symbol(b',') => break,
+            Kind::Name("lambda") => index = lambda_end(tokens, index, end),
+            _ => index = index.max(tokens[index].close) + 1,
+        }
+    }
+    index
+}
+
+pub(super) fn comma_separated<'t>(
+    tokens: &'t [Token<'_>],
+    mut start: usize,
+    end: usize,
+) -> impl Iterator<Item = Range<usize>> + 't {
+    std::iter::from_fn(move || {
+        if start >= end {
+            return None;
+        }
+        let next = argument_end(tokens, start, end);
+        let argument = start..next;
+        start = next + 1;
+        Some(argument)
+    })
+}
+
+pub(super) fn is_iterable_unpacking(tokens: &[Token<'_>], start: usize) -> bool {
+    kind(tokens, start) == Some(Kind::Symbol(b'*'))
+        && kind(tokens, start + 1) != Some(Kind::Symbol(b'*'))
+}
+
+pub(super) fn is_keyword_argument(tokens: &[Token<'_>], start: usize) -> bool {
+    match (kind(tokens, start), kind(tokens, start + 1)) {
+        (Some(Kind::Symbol(b'*')), Some(Kind::Symbol(b'*'))) => true,
+        (Some(Kind::Name(_)), Some(Kind::Symbol(b'='))) => {
+            kind(tokens, start + 2) != Some(Kind::Symbol(b'='))
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn simple_assignment<'a>(tokens: &[Token<'a>], start: usize) -> Option<&'a str> {
+    match (
+        kind(tokens, start),
+        kind(tokens, start + 1),
+        kind(tokens, start + 2),
+    ) {
+        (Some(Kind::Name(name)), Some(Kind::Symbol(b'=')), value)
+            if value != Some(Kind::Symbol(b'=')) =>
+        {
+            Some(name)
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn is_empty_iterable_literal(tokens: &[Token<'_>], mut range: Range<usize>) -> bool {
+    while range.start < range.end {
+        let token = &tokens[range.start];
+        match token.kind {
+            Kind::Text(Some("")) => return range.len() == 1,
+            Kind::Symbol(b'(' | b'[' | b'{') if token.close + 1 == range.end => {
+                if range.len() == 2 {
+                    return true;
+                }
+                if token.kind != Kind::Symbol(b'(') {
+                    return false;
+                }
+                range = range.start + 1..token.close;
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+pub(super) fn expression_end(
+    tokens: &[Token<'_>],
+    mut index: usize,
+) -> (usize, Option<(usize, usize)>) {
+    let start = index;
+    let mut condition = None;
+    let mut conditional = None;
+    while index < tokens.len() {
+        match tokens[index].kind {
+            Kind::Symbol(b',' | b':') => break,
+            Kind::Name("lambda") => {
+                index = lambda_end(tokens, index, tokens.len());
+                continue;
+            }
+            Kind::Name("if") if index > start => {
+                condition.get_or_insert(index);
+            }
+            Kind::Name("else") => {
+                if let Some(condition) = condition {
+                    conditional.get_or_insert((condition, index));
+                }
+            }
+            _ => {}
         }
         index = index.max(tokens[index].close) + 1;
     }
-    index
+    (index, conditional)
+}
+
+pub(super) fn is_call(tokens: &[Token<'_>], open: usize) -> bool {
+    if kind(tokens, open) != Some(Kind::Symbol(b'(')) {
+        return false;
+    }
+    match open.checked_sub(1).and_then(|index| kind(tokens, index)) {
+        Some(Kind::Name(name)) => !matches!(
+            name,
+            "and"
+                | "as"
+                | "assert"
+                | "await"
+                | "elif"
+                | "else"
+                | "except"
+                | "for"
+                | "from"
+                | "if"
+                | "in"
+                | "is"
+                | "lambda"
+                | "not"
+                | "or"
+                | "raise"
+                | "return"
+                | "while"
+                | "with"
+                | "yield"
+        ),
+        Some(Kind::Symbol(b')' | b']' | b'}')) => true,
+        _ => false,
+    }
+}
+
+pub(super) fn lambda_end(tokens: &[Token<'_>], index: usize, end: usize) -> usize {
+    lambda_bounds(tokens, index, end).1
+}
+
+pub(super) fn lambda_bounds(
+    tokens: &[Token<'_>],
+    mut index: usize,
+    end: usize,
+) -> (Option<usize>, usize) {
+    let mut headers = 0;
+    let mut separator = None;
+    while index < end {
+        match tokens[index].kind {
+            Kind::Name("lambda") => headers += 1,
+            Kind::Symbol(b':') if headers > 0 => {
+                headers -= 1;
+                if headers == 0 {
+                    separator.get_or_insert(index);
+                }
+            }
+            Kind::Name("for") | Kind::Symbol(b':' | b',') if headers == 0 => break,
+            Kind::Symbol(b')' | b']' | b'}') => break,
+            _ => {}
+        }
+        index = index.max(tokens[index].close) + 1;
+    }
+    (separator, index)
+}
+
+pub(super) fn comprehension_for(
+    tokens: &[Token<'_>],
+    mut start: usize,
+    end: usize,
+) -> Option<usize> {
+    while start < end {
+        if tokens[start].kind == Kind::Name("for") {
+            return Some(start);
+        }
+        start = start.max(tokens[start].close) + 1;
+    }
+    None
+}
+
+pub(super) fn for_target_end(tokens: &[Token<'_>], mut index: usize, end: usize) -> Option<usize> {
+    let start = index;
+    while index < end {
+        if tokens[index].kind == Kind::Name("in") {
+            return (index > start).then_some(index);
+        }
+        if tokens[index].kind == Kind::Symbol(b':') {
+            return None;
+        }
+        index = index.max(tokens[index].close) + 1;
+    }
+    None
+}
+
+pub(super) fn for_statement_parts(
+    tokens: &[Token<'_>],
+    start: usize,
+) -> Option<(Range<usize>, Range<usize>)> {
+    if kind(tokens, start) != Some(Kind::Name("for")) {
+        return None;
+    }
+    let target_end = for_target_end(tokens, start + 1, tokens.len())?;
+    let iterable_start = target_end + 1;
+    let mut index = iterable_start;
+    while index < tokens.len() {
+        match tokens[index].kind {
+            Kind::Symbol(b':') => {
+                return (index > iterable_start)
+                    .then_some((start + 1..target_end, iterable_start..index));
+            }
+            Kind::Name("lambda") => index = lambda_end(tokens, index, tokens.len()),
+            _ => index = index.max(tokens[index].close) + 1,
+        }
+    }
+    None
+}
+
+pub(super) fn statement_end(tokens: &[Token<'_>], start: usize) -> usize {
+    (start..tokens.len())
+        .find(|index| matches!(tokens[*index].kind, Kind::Break { .. }))
+        .unwrap_or(tokens.len())
+}
+
+pub(super) fn definition_separator(
+    tokens: &[Token<'_>],
+    start: usize,
+    end: usize,
+) -> Option<usize> {
+    let mut index = start;
+    while index < end {
+        if tokens[index].kind == Kind::Symbol(b':') {
+            return Some(index);
+        }
+        index = index.max(tokens[index].close) + 1;
+    }
+    None
+}
+
+pub(super) enum ComprehensionClause {
+    For {
+        target: Range<usize>,
+        iterable: Range<usize>,
+    },
+    If(Range<usize>),
+}
+
+pub(super) fn comprehension_clauses(
+    tokens: &[Token<'_>],
+    mut index: usize,
+    end: usize,
+) -> Option<Vec<ComprehensionClause>> {
+    let mut clauses = Vec::new();
+    while index < end {
+        if tokens[index].kind == Kind::Name("async")
+            && kind(tokens, index + 1) == Some(Kind::Name("for"))
+        {
+            index += 1;
+        }
+        let target = match tokens[index].kind {
+            Kind::Name("for") => {
+                let start = index + 1;
+                index = for_target_end(tokens, start, end)?;
+                Some(start..index)
+            }
+            Kind::Name("if") => None,
+            _ => return None,
+        };
+        let start = index + 1;
+        index = start;
+        while index < end && !matches!(tokens[index].kind, Kind::Name("if" | "for" | "async")) {
+            index = index.max(tokens[index].close) + 1;
+        }
+        if index == start {
+            return None;
+        }
+        let expression = start..index;
+        clauses.push(match target {
+            Some(target) => ComprehensionClause::For {
+                target,
+                iterable: expression,
+            },
+            None => ComprehensionClause::If(expression),
+        });
+    }
+    Some(clauses)
 }
 
 pub(super) fn contents<'t, 'a>(tokens: &'t [Token<'a>], open: usize) -> Option<&'t [Token<'a>]> {

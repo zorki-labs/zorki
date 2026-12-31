@@ -1886,6 +1886,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for zorki_core::mcp::ChangeKind
 impl core::panic::unwind_safe::UnwindSafe for zorki_core::mcp::ChangeKind
 #[non_exhaustive] pub enum zorki_core::mcp::ErrorKind
 pub zorki_core::mcp::ErrorKind::DifferentFormats
+pub zorki_core::mcp::ErrorKind::DuplicateJsonKey
 pub zorki_core::mcp::ErrorKind::InputTooLarge
 pub zorki_core::mcp::ErrorKind::InvalidJson
 pub zorki_core::mcp::ErrorKind::InvalidJson::column: usize
