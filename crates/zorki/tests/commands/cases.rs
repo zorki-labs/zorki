@@ -1,14 +1,13 @@
 use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use unicode_width::UnicodeWidthStr;
 use zorki_core::evidence::Capability;
 use zorki_core::rules::{RULE_COUNT, rule_catalog};
 
-use super::support::Environment;
+use super::support::{Environment, output_with_exec_retry};
 use super::{failure, report};
 
 const CONSENT: &str = "--allow-redirected-output";
@@ -136,16 +135,7 @@ fn copied_binary_runs_both_demos_without_discovery_or_state_changes() {
             .env("PATH", "")
             .env("CI", "true")
             .args(args);
-        // A concurrent fork can briefly inherit the copy's writable descriptor.
-        for _ in 0..10 {
-            match command.output() {
-                Err(error) if error.kind() == ErrorKind::ExecutableFileBusy => {
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-                output => return output.unwrap(),
-            }
-        }
-        command.output().unwrap()
+        output_with_exec_retry(&mut command).unwrap()
     };
 
     let inventory = report(run(&["list", CONSENT]));

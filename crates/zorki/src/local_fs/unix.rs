@@ -10,10 +10,14 @@ use zorki_core::{MAX_INPUT_BYTES, inventory::InputIssue};
 
 use super::{Identity, Kind, OpenedFile, ReadBudget, descend};
 
-const DIR_FLAGS: OFlags = OFlags::RDONLY
-    .union(OFlags::DIRECTORY)
+const DIR_FLAGS: OFlags = OFlags::DIRECTORY
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
+const READ_DIR_FLAGS: OFlags = DIR_FLAGS.union(OFlags::RDONLY);
+#[cfg(target_os = "linux")]
+const TRAVERSE_DIR_FLAGS: OFlags = DIR_FLAGS.union(OFlags::PATH);
+#[cfg(not(target_os = "linux"))]
+const TRAVERSE_DIR_FLAGS: OFlags = READ_DIR_FLAGS;
 
 pub(crate) struct Directory(OwnedFd);
 
@@ -56,12 +60,26 @@ impl Directory {
         if components.next() != Some(Component::RootDir) {
             return Err(InputIssue::Unavailable);
         }
-        let root = Self(open("/", DIR_FLAGS, Mode::empty()).map_err(issue)?);
-        descend(vec![root], components)
+        let root = Self(open("/", TRAVERSE_DIR_FLAGS, Mode::empty()).map_err(issue)?);
+        let directory = descend(vec![root], components, |parent, name| {
+            parent.open_child(name, TRAVERSE_DIR_FLAGS)
+        })?;
+        // Linux can traverse ancestors without permission to list them. Open the
+        // selected directory for reading relative to its verified handle.
+        #[cfg(target_os = "linux")]
+        let directory =
+            Self(openat(&directory.0, ".", READ_DIR_FLAGS, Mode::empty()).map_err(issue)?);
+        Ok(directory)
     }
 
     fn stat(&self, name: &OsStr) -> Result<Stat, InputIssue> {
         statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW).map_err(issue)
+    }
+
+    pub(super) fn check_search(&self) -> Result<(), InputIssue> {
+        // Looking up "." checks search permission without listing this directory
+        // or reopening its parent by name.
+        self.stat(OsStr::new(".")).map(|_| ())
     }
 
     pub(crate) fn kind(&self, name: &OsStr) -> Result<Kind, InputIssue> {
@@ -85,10 +103,14 @@ impl Directory {
     }
 
     pub(crate) fn child(&self, name: &OsStr) -> Result<Self, InputIssue> {
+        self.open_child(name, READ_DIR_FLAGS)
+    }
+
+    fn open_child(&self, name: &OsStr, flags: OFlags) -> Result<Self, InputIssue> {
         if self.kind(name)? != Kind::Directory {
             return Err(InputIssue::UnsafeEntry);
         }
-        openat(&self.0, name, DIR_FLAGS, Mode::empty())
+        openat(&self.0, name, flags, Mode::empty())
             .map(Self)
             .map_err(issue)
     }

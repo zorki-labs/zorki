@@ -1,8 +1,23 @@
 use std::fs;
+use std::io::{self, ErrorKind};
 use std::path::PathBuf;
 use std::process::{Command, Output};
+use std::time::Duration;
 
 use super::TempDir;
+
+pub(super) fn output_with_exec_retry(command: &mut Command) -> io::Result<Output> {
+    // A concurrent fork can briefly inherit a copied executable's writable descriptor.
+    for _ in 0..10 {
+        match command.output() {
+            Err(error) if error.kind() == ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            output => return output,
+        }
+    }
+    command.output()
+}
 
 pub(super) struct Environment {
     pub(super) temp: TempDir,

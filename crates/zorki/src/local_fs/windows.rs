@@ -56,7 +56,7 @@ impl Directory {
         let root = Dir::open_ambient_dir(root, ambient_authority())
             .map(Self)
             .map_err(issue)?;
-        descend(vec![root], components)
+        descend(vec![root], components, Self::child)
     }
 
     fn stat(&self, name: &OsStr) -> Result<Metadata, InputIssue> {

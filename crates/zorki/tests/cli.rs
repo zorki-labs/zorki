@@ -491,17 +491,23 @@ struct TempDir(PathBuf);
 
 impl TempDir {
     fn new() -> Self {
+        Self::try_new_in(&std::env::temp_dir(), &fs::DirBuilder::new())
+            .expect("could not create fixture directory")
+    }
+
+    fn try_new_in(directory: &Path, builder: &fs::DirBuilder) -> std::io::Result<Self> {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let directory = directory.canonicalize()?;
         loop {
-            let path = std::env::temp_dir().join(format!(
+            let path = directory.join(format!(
                 "zorki-tmp-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
-            match fs::create_dir(&path) {
-                Ok(()) => return Self(path.canonicalize().unwrap()),
+            match builder.create(&path) {
+                Ok(()) => return Ok(Self(path)),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(error) => panic!("could not create fixture directory: {error}"),
+                Err(error) => return Err(error),
             }
         }
     }

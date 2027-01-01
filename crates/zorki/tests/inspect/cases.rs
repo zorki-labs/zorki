@@ -1,9 +1,13 @@
 use std::ffi::OsStr;
 use std::fs;
+#[cfg(target_os = "linux")]
+use std::path::Path;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use super::support::Environment;
+#[cfg(target_os = "linux")]
+use super::support::output_with_exec_retry;
 use super::{failure, report};
 
 const MANIFEST: &[u8] = include_bytes!("../fixtures/packages/report-format.md");
@@ -729,6 +733,117 @@ fn directory_listing_respects_the_entry_budget() {
     let output = partial(fixture.run(&[]));
     assert!(output.contains("scripts/ · Inventory entry limit reached"));
     assert!(output.contains("Instructions  SKILL.md:6"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn inspect_honors_search_permissions_without_listing_ancestors() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = rustix::process::geteuid().is_root();
+    let binary = Path::new(env!("CARGO_BIN_EXE_zorki"));
+    let (temp, binary) = if root {
+        root_search_fixture(binary)
+    } else {
+        (super::TempDir::new(), binary.to_path_buf())
+    };
+    let ancestor = temp.0.join("ancestor");
+    let package = ancestor.join("skill");
+    let waypoint = ancestor.join("waypoint");
+    let manifest = temp.write("ancestor/skill/SKILL.md", MANIFEST);
+    let script = temp.write("ancestor/skill/scripts/format.py", NETWORK);
+    fs::create_dir(&waypoint).unwrap();
+
+    if root {
+        for dir in [package.as_path(), script.parent().unwrap()] {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        for file in [manifest, script] {
+            fs::set_permissions(file, fs::Permissions::from_mode(0o644)).unwrap();
+        }
+    }
+    let run = |path: &Path| {
+        let mut command = search_permissions_command(&binary, &temp.0, root);
+        command
+            .args(["inspect", "--allow-redirected-output"])
+            .arg(path);
+        output_with_exec_retry(&mut command).unwrap()
+    };
+
+    fs::set_permissions(&ancestor, fs::Permissions::from_mode(0o111)).unwrap();
+    fs::set_permissions(&waypoint, fs::Permissions::from_mode(0o111)).unwrap();
+    let through_parent = waypoint.join("../skill");
+    let cannot_list = run(&ancestor);
+    let can_search = run(&through_parent);
+    fs::set_permissions(&waypoint, fs::Permissions::from_mode(0o444)).unwrap();
+    let cannot_search = run(&through_parent);
+    for dir in [&ancestor, &waypoint] {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    assert!(failure(cannot_list).contains("Selected package directory · Could not read the entry"));
+    let output = report(can_search);
+    assert!(output.contains("CAP-001  Network access"));
+    assert!(output.contains("scripts/format.py:2"));
+    assert!(output.contains("Coverage: Complete"));
+    assert!(
+        failure(cannot_search).contains("Selected package directory · Could not read the entry")
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn root_search_fixture(binary: &Path) -> (super::TempDir, PathBuf) {
+    use std::io::ErrorKind;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+
+    let preferred = std::env::temp_dir();
+    let mut builder = fs::DirBuilder::new();
+    builder.mode(0o700);
+    for base in [
+        preferred.as_path(),
+        Path::new("/tmp"),
+        Path::new("/var/tmp"),
+    ] {
+        let Ok(temp) = super::TempDir::try_new_in(base, &builder) else {
+            continue;
+        };
+        let copy = temp.0.join("zorki");
+        fs::copy(binary, &copy).unwrap();
+        fs::set_permissions(&copy, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&temp.0, fs::Permissions::from_mode(0o755)).unwrap();
+
+        // Probe with the child's credentials to check ancestor traversal and
+        // executable mount permissions together.
+        let mut probe = search_permissions_command(&copy, &temp.0, true);
+        probe.arg("--version");
+        match output_with_exec_retry(&mut probe) {
+            Ok(output) => {
+                assert!(output.status.success(), "fixture probe failed: {output:?}");
+                return (temp, copy);
+            }
+            Err(error) if error.kind() == ErrorKind::PermissionDenied => {}
+            Err(error) => panic!("could not start fixture probe: {error}"),
+        }
+    }
+    panic!(
+        "set TMPDIR to an executable temporary directory accessible to the unprivileged test user"
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn search_permissions_command(binary: &Path, directory: &Path, drop_root: bool) -> Command {
+    use std::os::unix::process::CommandExt;
+
+    let mut command = Command::new(binary);
+    if drop_root {
+        const UNPRIVILEGED_ID: u32 = 65534;
+        command.uid(UNPRIVILEGED_ID).gid(UNPRIVILEGED_ID);
+    }
+    command
+        .current_dir(directory)
+        .env_clear()
+        .env("HOME", directory);
+    command
 }
 
 #[cfg(unix)]

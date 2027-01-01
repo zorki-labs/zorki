@@ -63,15 +63,20 @@ impl ReadBudget {
 fn descend<'a>(
     mut stack: Vec<Directory>,
     path: impl Iterator<Item = Component<'a>>,
+    open_child: impl Fn(&Directory, &OsStr) -> Result<Directory, InputIssue>,
 ) -> Result<Directory, InputIssue> {
     for component in path {
         let directory = stack.last().ok_or(InputIssue::Unavailable)?;
         match component {
-            Component::Normal(name) => stack.push(directory.child(name)?),
-            Component::ParentDir if stack.len() > 1 => {
-                stack.pop();
+            Component::Normal(name) => stack.push(open_child(directory, name)?),
+            Component::ParentDir => {
+                #[cfg(unix)]
+                directory.check_search()?;
+                if stack.len() > 1 {
+                    stack.pop();
+                }
             }
-            Component::ParentDir | Component::CurDir => {}
+            Component::CurDir => {}
             _ => return Err(InputIssue::UnsafeEntry),
         }
     }
