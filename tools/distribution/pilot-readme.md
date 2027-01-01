@@ -13,7 +13,8 @@ expected SHA-256 checksum obtained from your distribution channel.
 
 ## After installing through the Zorki Labs Homebrew tap
 
-On Linux, the formula requires system glibc 2.34 or later.
+Homebrew builds Zorki from source on macOS and installs a prebuilt executable
+on Linux. The Linux executable requires system glibc 2.34 or later.
 
 ```sh
 prefix=$(cd "$(brew --prefix zorki-labs/tap/zorki)" && pwd -P)

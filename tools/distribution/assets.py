@@ -11,6 +11,7 @@ from archive import TARGETS, checksum, read_regular
 STABLE_VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
 MANIFEST = "SHA256SUMS"
 PROVENANCE = "zorki-build-provenance.sigstore.json"
+BINARY_TARGETS = tuple(sorted(target for (system, _), target in TARGETS.items() if system == "Linux"))
 
 
 def asset_names(version, target):
@@ -19,14 +20,19 @@ def asset_names(version, target):
     return archive, f"{archive}.sha256", f"{package}.cdx.json"
 
 
+def source_name(version):
+    return f"zorki-{version}-source.tar.gz"
+
+
 def payload_paths(directory, version):
     if not STABLE_VERSION.fullmatch(version):
         raise ValueError("Use a stable Cargo version such as 0.1.0.")
-    return tuple(
+    binaries = tuple(
         directory / name
-        for target in sorted(TARGETS.values())
+        for target in BINARY_TARGETS
         for name in asset_names(version, target)
     )
+    return (*binaries, directory / source_name(version))
 
 
 def checksum_manifest(payloads):

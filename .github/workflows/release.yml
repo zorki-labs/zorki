@@ -81,9 +81,16 @@ jobs:
           cargo test --locked --offline --workspace
           python3 tools/distribution/test_archive.py
       - name: Package and smoke-test the CLI with networking disabled
+        id: package
         shell: bash
         run: |
-          python3 tools/distribution/archive.py build --target "$TARGET" --sbom
+          is_public_binary=$(PYTHONPATH=tools/distribution python3 -c \
+            'import sys; from assets import BINARY_TARGETS; print("yes" if sys.argv[1] in BINARY_TARGETS else "no")' "$TARGET")
+          options=(--target "$TARGET")
+          if [[ "$is_public_binary" == yes ]]; then
+            options+=(--sbom)
+          fi
+          python3 tools/distribution/archive.py build "${options[@]}"
           package="zorki-$RELEASE_VERSION-$TARGET"
           directory="target/dist/$package"
           archive="$directory/$package.tar.gz"
@@ -94,9 +101,13 @@ jobs:
             sandbox-exec -p '(version 1) (allow default) (deny network*)' \
               python3 tools/distribution/check.py "$archive"
           fi
-          mkdir native-assets
-          cp "$archive" "$archive.sha256" "$directory/$package.cdx.json" native-assets/
+          if [[ "$is_public_binary" == yes ]]; then
+            mkdir native-assets
+            cp "$archive" "$archive.sha256" "$directory/$package.cdx.json" native-assets/
+          fi
+          printf 'is_public_binary=%s\n' "$is_public_binary" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.package.outputs.is_public_binary == 'yes'
         with:
           name: native-${{ matrix.target }}
           path: native-assets/
@@ -129,14 +140,16 @@ jobs:
             python -c 'import jsonschema'
       - name: Assemble verified assets and check Homebrew formula syntax
         run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           export ZORKI_CYCLONEDX_SCHEMA_DIR="$RUNNER_TEMP/cyclonedx-1.6"
           uv run --offline --no-project --python 3.13 --with-requirements integrations/ci/requirements.txt \
             python tools/distribution/test_release.py
           uv run --offline --no-project --python 3.13 --with-requirements integrations/ci/requirements.txt \
             python tools/distribution/release.py --version "$RELEASE_VERSION" \
-              --schema-dir "$ZORKI_CYCLONEDX_SCHEMA_DIR" --inputs native-builds --output prepared
+              --schema-dir "$ZORKI_CYCLONEDX_SCHEMA_DIR" --source-commit "$GITHUB_SHA" \
+              --inputs native-builds --output prepared
           ruby -c prepared/Formula/zorki.rb
-          printf 'Source commit `%s`\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Source commit %s\n' "\`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-assets

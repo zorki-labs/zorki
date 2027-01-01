@@ -321,23 +321,36 @@ def release_metadata(target):
     raise ValueError("Cargo metadata did not include the Zorki application.")
 
 
-def read_build_sysroot(file):
-    raw = read_regular(file, 16 * 1024)
+def build_sysroot(raw):
     path = raw.removesuffix(b"\n")
     if b"\n" in path or b"\x00" in path or not os.path.isabs(path):
         raise ValueError("The build compiler did not report one absolute sysroot path.")
     return Path(os.fsdecode(path))
 
 
-def release_notices(metadata, application, target, sysroot):
+def release_notices(metadata, application, target, rust_docs):
     from notices import render_notices
 
-    rust_docs = sysroot / "share/doc/rust"
     return {
         THIRD_PARTY_LICENSES:
             license_header(target) + render_notices(metadata, application, rust_docs, read_regular),
         RUST_COPYRIGHT: read_regular(rust_docs / "COPYRIGHT-library.html"),
     }
+
+
+def homebrew_notices(destination):
+    target = TARGETS.get((platform.system(), platform.machine()))
+    if target is None or platform.system() != "Darwin":
+        raise ValueError("Homebrew source build notices require macOS.")
+    rustc = os.environ.get("RUSTC", "rustc")
+    sysroot = build_sysroot(subprocess.check_output([rustc, "--print", "sysroot"]))
+    metadata, application = release_metadata(target)
+    files = release_notices(metadata, application["id"], target, sysroot / "share/doc/rustc")
+    if RUST_COPYRIGHT_TITLE not in files[RUST_COPYRIGHT]:
+        raise ValueError("The Homebrew compiler did not supply the expected Rust attribution.")
+    destination.mkdir()
+    for name, contents in files.items():
+        (destination / name).write_bytes(contents)
 
 
 def build(requested_target, *, sbom=False):
@@ -387,8 +400,8 @@ def build(requested_target, *, sbom=False):
         pair.mkdir()
         archive = pair / archive_name
         sha_file = pair / f"{archive_name}.sha256"
-        sysroot = read_build_sysroot(work / "rustc-sysroot")
-        payloads = release_notices(metadata, application["id"], target, sysroot)
+        sysroot = build_sysroot(read_regular(work / "rustc-sysroot", 16 * 1024))
+        payloads = release_notices(metadata, application["id"], target, sysroot / "share/doc/rust")
         payloads[PROJECT_LICENSE] = project_license
         payloads["zorki"] = executable
         write_archive(archive, work, package, payloads)
@@ -419,10 +432,14 @@ def main():
     check = commands.add_parser("verify", help="Check the checksum and archive members.")
     check.add_argument("archive", type=Path)
     check.add_argument("--extract-to", type=Path, help="Extract to a new directory after validation.")
+    notices = commands.add_parser("homebrew-notices", help="Write notices for the Homebrew Rust build.")
+    notices.add_argument("destination", type=Path)
     args = parser.parse_args()
     try:
         if args.command == "build":
             build(args.target, sbom=args.sbom)
+        elif args.command == "homebrew-notices":
+            homebrew_notices(args.destination)
         else:
             _, package = verify(args.archive, args.extract_to)
             print(f"Verified {package}: SHA-256, archive contents and architecture.")
