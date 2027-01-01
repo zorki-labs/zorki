@@ -780,8 +780,8 @@ pub const fn zorki_core::environment::PackageChanges<'a>::limited(&self) -> bool
 pub const fn zorki_core::environment::PackageChanges<'a>::manifest_comparable(&self) -> bool
 pub const fn zorki_core::environment::PackageChanges<'a>::manifest_versions(&self) -> (&'a str, &'static str)
 pub const fn zorki_core::environment::PackageChanges<'a>::script_versions(&self) -> (&'a str, &'static str)
-pub const fn zorki_core::environment::PackageChanges<'a>::unread_code(&self) -> (bool, bool)
 pub fn zorki_core::environment::PackageChanges<'a>::skills(&self) -> &[zorki_core::environment::PackageChange<'a>]
+pub const fn zorki_core::environment::PackageChanges<'a>::unread_code(&self) -> (bool, bool)
 impl<'a> core::fmt::Debug for zorki_core::environment::PackageChanges<'a>
 pub fn zorki_core::environment::PackageChanges<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<'a> core::marker::Forget for zorki_core::environment::PackageChanges<'a>

@@ -18,10 +18,11 @@ HOMEPAGE = "https://github.com/zorki-labs/zorki"
 
 def formula(version, archives):
     lines = [
+        'require "English"',
+        "",
         "class Zorki < Formula",
         '  desc "Inspect Agent Skills, scripts, and MCP configurations"',
         f'  homepage "{HOMEPAGE}"',
-        f'  version "{version}"',
         '  license "Apache-2.0"',
     ]
     for selector, system, arm in (("macos", "Darwin", "arm64"), ("linux", "Linux", "aarch64")):
@@ -67,7 +68,7 @@ def formula(version, archives):
         "      # Query the system loader with an empty environment to bypass Homebrew's library paths.",
         '      output = IO.popen([loader, getconf, "GNU_LIBC_VERSION"], err: File::NULL, unsetenv_others: true, &:read)',
         "    end",
-        '    if output && $?.success?',
+        '    if output && $CHILD_STATUS.success?',
         r'      version = output.match(/\Aglibc (\d+\.\d+(?:\.\d+)?)\s*\z/)&.[](1)',
         '    end',
         f'    return if version && Version.new(version) >= Version.new("{GLIBC_FLOOR}")',

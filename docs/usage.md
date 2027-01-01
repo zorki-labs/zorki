@@ -130,12 +130,12 @@ earlier. Zorki cannot tell which version applies, so read the cited line.
 | Coverage | Meaning |
 | --- | --- |
 | `Complete` | Every requested check finished. |
-| `Limited` | The Skill contains possible code that Zorki did not analyze. Only `inspect` reports it. |
+| `Limited` | The requested checks finished and possible code was left unread. `inspect`, `review --packages` and `changes --packages` can all report this status. |
 | `Partial` | Some input was skipped, unreadable or only partly analyzed. The report lists the reason. |
 
 - Zorki analyzes `SKILL.md` and the Python and shell files directly under
-  `scripts/`. `inspect` lists other possible code by name without opening it.
-  `review` and `changes` do not list that code.
+  `scripts/`. `inspect` also lists possible code outside `scripts/` by name
+  without opening it.
 - The analysis matches known patterns. It can miss indirect or generated calls.
 - A report describes what the files contain. It cannot show what an agent ran,
   which data was sent or which permissions an account has.

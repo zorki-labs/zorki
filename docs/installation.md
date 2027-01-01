@@ -55,13 +55,11 @@ archive and its adjacent `.sha256` file. Select the package for your system.
 package=zorki-0.1.0-aarch64-apple-darwin
 # For Linux ARM64 use package=zorki-0.1.0-aarch64-unknown-linux-gnu
 archive="$package.tar.gz"
-expected=$(cat "$archive.sha256") &&
-  case "$(uname -s)" in
-    Darwin) actual=$(shasum -a 256 "$archive") ;;
-    Linux)  actual=$(sha256sum "$archive") ;;
-    *)      false ;;
-  esac &&
-  test "$actual" = "$expected" && tar -tvzf "$archive"
+case "$(uname -s)" in
+  Darwin) shasum -a 256 -c "$archive.sha256" ;;
+  Linux)  sha256sum --check "$archive.sha256" ;;
+  *)      false ;;
+esac && tar -tvzf "$archive"
 ```
 
 Check for one top-level package directory with `zorki`, `README.md`,

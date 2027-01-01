@@ -27,8 +27,9 @@ zorki inspect path/to/skill --json --allow-redirected-output > report.json
 Check the exit status and `coverage.status` before you use the results. A
 partial inspection exits with 1 and can still write a valid document. The
 [JSON v1 contract](../schemas/README.md) describes every field, and the
-[schema](../schemas/inspect-v1.schema.json) validates the document. The report
-can contain file paths and Skill names, so restrict access to saved copies.
+[schema](../schemas/inspect-v1.schema.json) validates the document. Relative
+paths in the JSON report can contain sensitive identifiers. Restrict access
+to saved copies.
 
 ## GitLab CI
 

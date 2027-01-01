@@ -99,7 +99,7 @@ fn example_path(name: &str) -> PathBuf {
 }
 
 #[test]
-fn changes_matches_the_readme_and_works_in_parallel() {
+fn changes_matches_the_user_guide_and_works_in_parallel() {
     let demo = Demo::new();
     let start = || {
         demo.example("changes")
@@ -114,17 +114,36 @@ fn changes_matches_the_readme_and_works_in_parallel() {
     assert_eq!(first, second);
     assert!(first.contains("Skills · 0 added · 1 modified · 0 removed · 0 unknown"));
     assert!(first.contains("Coverage: Complete"));
-    let (_, after_command) = include_str!("../../../../README.md")
-        .split_once("sh examples/demo.sh changes\n```")
-        .expect("README quick start command");
+    let (_, after_command) = include_str!("../../../../docs/usage.md")
+        .split_once("zorki changes --packages\n```")
+        .expect("user guide command");
     let (_, after_fence) = after_command
         .split_once("```text\n")
-        .expect("README output fence");
+        .expect("user guide output fence");
     let (excerpt, _) = after_fence
         .split_once("\n```")
-        .expect("README output excerpt");
+        .expect("user guide output excerpt");
     assert!(!excerpt.is_empty() && first.contains(excerpt), "{first}");
     demo.assert_isolated();
+}
+
+#[test]
+fn readme_sample_matches_the_formatter_and_its_report() {
+    let readme = include_str!("../../../../README.md");
+    for sample in [
+        include_str!("../fixtures/packages/report-format.md"),
+        include_str!("../fixtures/packages/network.txt"),
+    ] {
+        assert!(
+            readme.contains(&format!("<<'EOF'\n{sample}EOF\n")),
+            "{sample}"
+        );
+    }
+    let report = include_str!("../fixtures/inspect/formatter.txt");
+    assert!(
+        readme.contains(&format!("```text\n{report}```\n")),
+        "{report}"
+    );
 }
 
 #[test]
