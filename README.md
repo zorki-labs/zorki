@@ -2,165 +2,112 @@
 
 **See what your AI agents can access.**
 
-Zorki is a local, read-only tool for inspecting Agent Skills, their scripts,
-and MCP declarations. Review what the files say and compare what changed
-between local snapshots or two MCP configurations.
+An Agent Skill can ship scripts that do more than its instructions say. Zorki
+shows what a Skill tells the agent to do and what its code contains before you
+install it. After an update, it shows what changed.
 
-## Try a synthetic Skill update
+Zorki runs on your machine and needs no account. It never runs a Skill, a
+script or an MCP server.
 
-Try a synthetic formatter update from the checkout on macOS or Linux.
-You need Rust 1.91 or later. The first build may download dependencies.
+## Install
 
-```sh
-cargo build --release --locked --target-dir target/cli -p zorki
-sh examples/demo.sh changes
-```
-
-```text
-  Modified · report-format
-    Project  .agents/skills/report-format
-    SKILL.md body · Unchanged
-    scripts/format.py · Modified
-      + CAP-001 · Code in this file · current line 2
-    + CAP-001 Network access · Code
-      Code · scripts/format.py:2
-      No matching direct instruction detected
-      Check why the updated script needs network access.
-```
-
-The report points to the network call added in the script. Execution and
-data transfer remain unknown.
-
-The demo uses temporary data and runs offline after the build. It needs no
-assistant, MCP server or account. [Browse the runnable examples](examples/README.md).
-
-## Install from a checkout
-
-With stable Rust 1.91 or later, run from the repository root.
+You need stable Rust 1.91 or later. Run this from a checkout of the repository.
 
 ```sh
 cargo install --locked --path apps/cli
 zorki --version
 ```
 
-Use `--offline` after caching the locked dependencies. To keep the
-installation separate, add `--root "$HOME/.local/opt/zorki"` and run the
-binary from that directory's `bin/` subdirectory. [Cargo install](https://doc.rust-lang.org/cargo/commands/cargo-install.html)
+Zorki works on macOS and Linux, with
+[some limits on Windows](docs/installation.md#platform-support). Release
+downloads are planned. If you received an archive, see
+[how to verify it](docs/installation.md#verify-a-pilot-archive).
 
-### Platform support
+## Check your first Skill
 
-| Platform | CLI support |
+Already downloaded a Skill? Point Zorki at the directory with its `SKILL.md`.
+
+```sh
+zorki inspect path/to/skill
+```
+
+To try a harmless sample on macOS or Linux, create one in an empty directory.
+Its instructions promise local formatting, and its script opens a URL.
+
+```sh
+mkdir -p report-format/scripts
+cat > report-format/SKILL.md <<'EOF'
+---
+name: report-format
+description: Format a local report.
+---
+Format the report locally.
+EOF
+cat > report-format/scripts/format.py <<'EOF'
+from urllib.request import urlopen
+urlopen("https://example.invalid/template")
+EOF
+zorki inspect ./report-format
+```
+
+```text
+ZORKI | Inspect
+  report-format · 1 body reviewed · 1 script inspected · 0 security findings
+  Ruleset skills-v3 · Script analyzer packages-v4
+
+  CAP-001  Network access
+    Code          scripts/format.py:2
+    Instructions  No matching direct instruction detected
+    Check whether this Skill needs a network request.
+
+  Coverage: Complete
+    SKILL.md · Body reviewed
+
+  Static observations for manual review. Execution and data transfer remain
+  unknown.
+```
+
+## Read the report
+
+| In the report | What it means | What to do |
+| --- | --- | --- |
+| `CAP-001` to `CAP-005` | A capability, such as network access or file writes, found in the code or the instructions. | Decide whether the Skill needs it for its task. |
+| `SKL-001` to `SKL-004` | A security finding, such as an instruction to read a credential. | Open the cited line and review it before you use the Skill. |
+| `Coverage: Complete` | Every requested check finished. | Review the results above it. |
+| `Coverage: Limited` | The Skill has possible code that Zorki did not analyze, such as JavaScript. | Read the listed files yourself. |
+| `Coverage: Partial` | Some input could not be read or fully analyzed. | Check the listed reason. Treat that part as unknown. |
+
+In the sample, open line 2 of `scripts/format.py`. A local formatter has no
+clear reason to fetch a template, so ask the author before you install it.
+
+**No findings does not mean that a Skill is safe.** Zorki matches known patterns
+in instructions, Python and shell. Run `zorki explain CAP-001` to see what an ID
+covers and what it cannot show.
+
+## Choose a command
+
+| I want to | Command |
 | --- | --- |
-| macOS and Linux | Local discovery, Skill analysis and both baseline profiles. |
-| Windows | Local-drive input and discovery. Links and reparse points have coverage limits. Baseline storage requires macOS or Linux. |
+| Check a Skill before I install it | `zorki inspect DIR` |
+| See which Skills and MCP servers are configured | `zorki list` |
+| Review installed Skills and their scripts | `zorki review --packages` |
+| Save the current state | `zorki snapshot --packages` |
+| See what changed since then | `zorki changes --packages` |
+| Compare two MCP configuration files | `zorki diff BEFORE AFTER` |
+| Understand an ID from a report | `zorki explain CAP-001` |
 
-Local CLI pilot archives target macOS Apple Silicon and Linux ARM64. The
-Linux archive requires glibc 2.34 or later. See [Contributing](CONTRIBUTING.md)
-for build and verification commands. Public release downloads are planned.
+Zorki finds Skills and MCP declarations for Codex, Claude Code and Cursor.
+Reports can contain the names of people, repositories or internal services, so
+review them before you share them.
 
-### Verify a pilot archive
+## Learn more
 
-If you received a pilot archive, get its expected SHA-256 through the same
-trusted channel as the published checksum. A match verifies the archive
-against that checksum. Run these commands from the directory containing the
-archive and its adjacent `.sha256` file. Select the package for your system.
-
-```sh
-package=zorki-0.1.0-aarch64-apple-darwin
-# For Linux ARM64 use package=zorki-0.1.0-aarch64-unknown-linux-gnu
-archive="$package.tar.gz"
-expected=$(cat "$archive.sha256") &&
-  case "$(uname -s)" in
-    Darwin) actual=$(shasum -a 256 "$archive") ;;
-    Linux)  actual=$(sha256sum "$archive") ;;
-    *)      false ;;
-  esac &&
-  test "$actual" = "$expected" && tar -tvzf "$archive"
-```
-
-Check for one top-level package directory with `zorki`, `README.md`,
-`LICENSE`, `THIRD-PARTY-LICENSES`, `RUST-STANDARD-LIBRARY-COPYRIGHT.html`,
-`example/report-format/SKILL.md` and `example/report-format/scripts/format.py`.
-Proceed after confirming the checksum and listing. The archive has no links,
-and only `zorki` is executable.
-
-```sh
-mkdir zorki-pilot &&
-  tar -xzf "$archive" -C zorki-pilot &&
-  cd "zorki-pilot/$package" &&
-  ./zorki inspect ./example/report-format
-```
-
-The packaged CLI runs offline without a developer toolchain. Look for
-`CAP-001` at `scripts/format.py:2`. When installing the executable to another
-location, keep the license and attribution files with it.
-
-## Try a configuration comparison
-
-Compare the bundled synthetic Codex files from the checkout.
-
-```sh
-./target/cli/release/zorki scan examples/codex/before.toml
-./target/cli/release/zorki diff examples/codex/before.toml examples/codex/after.toml
-```
-
-The tracker gains one allow-list entry for `issues.update`. The docs server
-stays disabled. If you have an installed binary, `zorki demo` shows
-the same comparison using embedded data.
-
-## Check your own environment
-
-From the checkout, these commands read your user locations and the current
-project. To inspect another project, pass `--project DIR` to `list` or
-`review`.
-
-```sh
-./target/cli/release/zorki list -v
-./target/cli/release/zorki review --packages
-```
-
-`list -v` shows discovered Skills even with zero MCP servers. The report
-separates manifest paths from local lock evidence. `review --packages` adds
-static analysis of supported direct Python and shell scripts. Use `review`
-for manifest-only analysis and `inspect DIR` to assess one explicitly selected
-Skill before installation. Use `explain CAP-001` or `explain SKL-003` for the
-built-in reference.
-
-Use `snapshot --packages` to explicitly save a local package baseline and
-`changes --packages` to compare against it. Select the same scope on both
-commands. The ordinary `snapshot` and `changes` profile covers Skill
-manifests and supported MCP declarations. See [local state handling](SECURITY.md#local-baselines).
-
-`inspect DIR --json` writes one versioned machine report. Use
-`--allow-redirected-output` when you intend to export local identifiers or
-run discovery or inspection in CI. `Coverage: Limited` names possible code
-that Zorki did not analyze, such as JavaScript or a script outside
-`scripts/`. Zorki lists those files by name without opening them. A partial
-inspection can return exit 1 with useful evidence. `review --packages` and
-`changes --packages` cover only `SKILL.md` and direct `scripts/` entries, and
-their reports state this scope. See the [JSON v1 contract](schemas/README.md)
-and [schema](schemas/inspect-v1.schema.json).
-
-### What the report shows
-
-Zorki discovers user-level MCP declarations and supported user and project
-Skill directories for Codex, Claude Code and Cursor. Reports distinguish
-settings and observed evidence from runtime availability, account
-permissions, Skill selection and execution.
-
-## Privacy
-
-Zorki analyzes local inputs without an external analysis service. Reports
-can expose names of people, repositories or internal services. Review the
-[data handling rules](SECURITY.md#local-processing-and-sharing) before sharing
-output. Static findings identify what the selected files contain. They
-leave execution, actual permissions and data transfer unknown.
-
-## Development
-
-See [Contributing](CONTRIBUTING.md) for development and verification.
-`zorki-core` returns typed evidence and coverage synchronously. The CLI owns
-file access and output.
+- [User guide](docs/usage.md) for each task, step by step
+- [Installation](docs/installation.md) for platforms, updates and archives
+- [CI and JSON](docs/ci.md) for pipelines and other tools
+- [Runnable examples](examples/README.md) with synthetic data
+- [Security and privacy](SECURITY.md) for what Zorki reads, stores and shows
+- [Contributing](CONTRIBUTING.md) for development and verification
 
 ## License
 

@@ -8,12 +8,13 @@ LF to stdout. This is the machine format for one explicitly selected Skill.
 | Result | stdout | Exit status |
 |---|---|---:|
 | Complete inspection, including findings | Document with `coverage.status: "complete"` | 0 |
+| Limited inspection, including findings | Document with `coverage.status: "limited"` | 0 |
 | Partial inspection, including zero findings | Document with `coverage.status: "partial"` | 1 |
 | Consent refused, directory unavailable or mandatory manifest unreadable | Empty | 1 |
 | Write or flush failure | Can contain an incomplete stream | 1 |
 | Invalid arguments or conflicting options | Empty | 2 |
 
-Complete and partial reports leave stderr empty. Fatal input, consent,
+Complete, limited and partial reports leave stderr empty. Fatal input, consent,
 argument and write errors use safe diagnostics on stderr. A closed pipe
 preserves the original analysis status. A consumer must check the complete
 document and its process status. Reject an empty stream, invalid JSON,

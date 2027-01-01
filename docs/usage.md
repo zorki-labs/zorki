@@ -1,0 +1,163 @@
+# User guide
+
+Start with [your first Skill](../README.md#check-your-first-skill) if you have
+not run Zorki yet. Every command is read-only, except `snapshot`, which writes
+its own private baseline. Add `-v` to `inspect`, `list`, `review` or `changes`
+for more detail. Run `zorki COMMAND --help` for all options.
+
+## Check a Skill before you install it
+
+Download the Skill without installing it, then pass the directory that
+contains `SKILL.md`.
+
+```sh
+zorki inspect path/to/skill
+```
+
+1. Read `Coverage` first. It tells you whether the report covers the whole
+   Skill. Open any file listed as possible code or partially inspected.
+2. Review each `SKL` finding at the cited line.
+3. Compare the `CAP` entries with what the Skill promises.
+   `No matching direct instruction detected` means that the code does something
+   that Zorki did not find in the instructions.
+4. Ask the author about anything you cannot explain, or do not install the
+   Skill.
+
+## Review what is already installed
+
+```sh
+zorki list
+zorki review --packages
+```
+
+`list` shows assistant configurations, Skills and MCP servers.
+`review --packages` checks the instructions and scripts of the Skills it finds.
+Without `--packages`, `review` reads the instructions only.
+
+Both commands cover your user directories and the current directory. Use
+`--project DIR` for another project or `--user-only` to leave the project out.
+
+`review` also compares Skills that share a name. `SKL-003` means that their
+instructions differ and you should check which copy you intended to use.
+
+## See what an update changed
+
+Save a baseline after you have reviewed the current state.
+
+```sh
+zorki snapshot --packages
+```
+
+After an update, compare.
+
+```sh
+zorki changes --packages
+```
+
+```text
+  Modified · report-format
+    Project  .agents/skills/report-format
+    SKILL.md body · Unchanged
+    scripts/format.py · Modified
+      + CAP-001 · Code in this file · current line 2
+    + CAP-001 Network access · Code
+      Code · scripts/format.py:2
+      No matching direct instruction detected
+      Check why the updated script needs network access.
+```
+
+Here the instructions stayed the same and the script gained a network call.
+After you review a change, accept the new state.
+
+```sh
+zorki snapshot --packages --replace
+```
+
+Use the same `--project` or `--user-only` option for both commands. Without
+`--packages`, they track instructions and MCP declarations in a separate
+baseline. Zorki keeps one baseline for each selection.
+[What a baseline stores](../SECURITY.md#local-baselines)
+
+To try this with synthetic data on macOS or Linux, build the CLI in the
+checkout and run the example.
+
+```sh
+cargo build --release --locked --target-dir target/cli -p zorki
+sh examples/demo.sh changes
+```
+
+## Compare MCP configurations
+
+`scan` shows one configuration file. `diff` compares two files of the same
+format.
+
+```sh
+zorki scan ~/.codex/config.toml
+zorki diff before.toml after.toml
+```
+
+Zorki recognizes `.toml`, `mcp.json` and `.claude.json`. For another file name,
+add `--format codex`, `--format cursor` or `--format claude-code`. Run
+`zorki demo` to see a comparison with built-in data. The report describes
+declared settings. It does not contact a server or check your permissions.
+
+## Identifiers
+
+| ID | Capability |
+| --- | --- |
+| `CAP-001` | Network access |
+| `CAP-002` | Program execution |
+| `CAP-003` | File writes |
+| `CAP-004` | Dependency installation |
+| `CAP-005` | Credential references |
+
+| ID | Security finding |
+| --- | --- |
+| `SKL-001` | Credential access instruction |
+| `SKL-002` | External transfer instruction |
+| `SKL-003` | Same name, different instruction bodies |
+| `SKL-004` | Program execution instruction |
+
+A capability describes what a Skill may do and is often expected. A finding
+marks an instruction or a conflict to review. Run `zorki explain ID` for the
+suggested check and the limits.
+
+`Ambiguous` marks a call through a name that the code may have replaced
+earlier. Zorki cannot tell which version applies, so read the cited line.
+
+## Coverage and limits
+
+| Coverage | Meaning |
+| --- | --- |
+| `Complete` | Every requested check finished. |
+| `Limited` | The Skill contains possible code that Zorki did not analyze. Only `inspect` reports it. |
+| `Partial` | Some input was skipped, unreadable or only partly analyzed. The report lists the reason. |
+
+- Zorki analyzes `SKILL.md` and the Python and shell files directly under
+  `scripts/`. `inspect` lists other possible code by name without opening it.
+  `review` and `changes` do not list that code.
+- The analysis matches known patterns. It can miss indirect or generated calls.
+- A report describes what the files contain. It cannot show what an agent ran,
+  which data was sent or which permissions an account has.
+- Zorki does not follow links, so a linked Skill can make coverage partial.
+
+## Exit status
+
+| Command | 0 | 1 | 2 |
+| --- | --- | --- | --- |
+| `inspect`, `changes` | Finished, including findings or changes | Partial result, or unavailable input, state or output | Invalid arguments |
+| `list`, `review` | Report produced, including findings or partial coverage | No report | Invalid arguments |
+
+Findings do not fail a command. See [CI and JSON](ci.md) for automation.
+
+## Redirected output
+
+When you redirect output or run in CI, these commands stop before reading,
+because logs could expose local names. Confirm that you want this with one
+option.
+
+```sh
+zorki review --packages --allow-redirected-output > review.txt
+```
+
+`explain`, `demo`, `scan` and `diff` do not need it.

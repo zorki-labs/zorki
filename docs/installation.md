@@ -1,0 +1,82 @@
+# Install Zorki
+
+## Platform support
+
+| Platform | CLI support |
+| --- | --- |
+| macOS and Linux | All commands. |
+| Windows | Local-drive input and discovery. Links and reparse points have coverage limits. `snapshot` and `changes` require macOS or Linux. |
+
+## Install from a checkout
+
+You need stable Rust 1.91 or later. The first build may download dependencies.
+Run from the repository root.
+
+```sh
+cargo install --locked --path apps/cli
+zorki --version
+```
+
+After installation, Zorki runs offline. To update, pull the new revision and run
+the same command. To keep the installation separate, add
+`--root "$HOME/.local/opt/zorki"` and run the binary from that directory's
+`bin/` subdirectory. Use `--offline` after Cargo has cached the locked
+dependencies.
+[Cargo install](https://doc.rust-lang.org/cargo/commands/cargo-install.html)
+
+## Uninstall
+
+Saved baselines stay on disk when you remove the program. To delete them, run
+the matching command first, with the same `--project` or `--user-only` option
+you used to save them.
+
+```sh
+zorki snapshot --delete
+zorki snapshot --packages --delete
+```
+
+Then remove the program. Repeat any `--root` option from the installation.
+
+```sh
+cargo uninstall zorki
+```
+
+## Verify a pilot archive
+
+Pilot archives target macOS on Apple Silicon and Linux on ARM64. The Linux
+archive requires glibc 2.34 or later.
+
+If you received a pilot archive, get its expected SHA-256 through the same
+trusted channel as the published checksum. A match verifies the archive
+against that checksum. Run these commands from the directory containing the
+archive and its adjacent `.sha256` file. Select the package for your system.
+
+```sh
+package=zorki-0.1.0-aarch64-apple-darwin
+# For Linux ARM64 use package=zorki-0.1.0-aarch64-unknown-linux-gnu
+archive="$package.tar.gz"
+expected=$(cat "$archive.sha256") &&
+  case "$(uname -s)" in
+    Darwin) actual=$(shasum -a 256 "$archive") ;;
+    Linux)  actual=$(sha256sum "$archive") ;;
+    *)      false ;;
+  esac &&
+  test "$actual" = "$expected" && tar -tvzf "$archive"
+```
+
+Check for one top-level package directory with `zorki`, `README.md`,
+`LICENSE`, `THIRD-PARTY-LICENSES`, `RUST-STANDARD-LIBRARY-COPYRIGHT.html`,
+`example/report-format/SKILL.md` and `example/report-format/scripts/format.py`.
+Proceed after confirming the checksum and listing. The archive has no links,
+and only `zorki` is executable.
+
+```sh
+mkdir zorki-pilot &&
+  tar -xzf "$archive" -C zorki-pilot &&
+  cd "zorki-pilot/$package" &&
+  ./zorki inspect ./example/report-format
+```
+
+The packaged CLI runs offline without a developer toolchain. Look for
+`CAP-001` at `scripts/format.py:2`. When installing the executable to another
+location, keep the license and attribution files with it.

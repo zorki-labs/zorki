@@ -35,7 +35,7 @@ The cross-check compiles the CLI and Windows tests. Run
 to verify native filesystem and command behavior.
 
 Run the nine [synthetic examples](examples/README.md) and check the README
-excerpt using Cargo's test binary on macOS or Linux.
+and user guide excerpts using Cargo's test binary on macOS or Linux.
 
 ```sh
 cargo test --locked --offline -p zorki --test cli examples::
@@ -147,7 +147,7 @@ cargo uninstall --root "$install_root" zorki
 
 Record the source revision, local changes, archive sizes and hashes, target
 runtime and test results. Keep artifacts and synthetic reports under
-`target/dist/`. See [archive verification in the README](README.md#verify-a-pilot-archive)
+`target/dist/`. See [archive verification](docs/installation.md#verify-a-pilot-archive)
 for recipient commands.
 
 ## Prepare a binary release
