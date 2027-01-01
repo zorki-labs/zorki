@@ -9,7 +9,6 @@ import subprocess
 from archive import ROOT
 from assets import SHA256, STABLE_VERSION
 from github import MAIN_REF, REPOSITORY, get_json, paged_records, require_main_scope
-from source import check_version, git
 
 
 def check_inputs(version, repository, ref, commit, *, draft, approved_commit, manifest, formula):
@@ -24,6 +23,8 @@ def check_inputs(version, repository, ref, commit, *, draft, approved_commit, ma
 
 
 def verify_checkout(repository, version, commit):
+    from source import check_version, git
+
     if git(repository, "rev-parse", "HEAD").decode("ascii").strip() != commit:
         raise ValueError("The checked-out commit does not match the release SHA.")
     names = ("Cargo.toml", "Cargo.lock", "crates/zorki/Cargo.toml", "crates/zorki-core/Cargo.toml")
@@ -71,9 +72,17 @@ def main_ci(commit, *, read=get_json):
     return run_id, attempt
 
 
+def ci_evidence_key(release_run, release_attempt, ci_run, ci_attempt):
+    numbers = (release_run, release_attempt, ci_run, ci_attempt)
+    if any(type(number) is not int or number < 1 for number in numbers):
+        raise ValueError("Invalid release or CI run evidence.")
+    return ":".join(str(number) for number in numbers)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--summary", type=Path)
+    parser.add_argument("--github-output", type=Path)
     args = parser.parse_args()
     try:
         env = os.environ
@@ -90,6 +99,10 @@ def main():
         if args.summary is not None:
             with args.summary.open("a", encoding="utf-8") as file:
                 file.write(evidence)
+        if args.github_output is not None:
+            binding = ci_evidence_key(int(env["GITHUB_RUN_ID"]), int(env["GITHUB_RUN_ATTEMPT"]), run_id, attempt)
+            with args.github_output.open("a", encoding="utf-8") as file:
+                file.write(f"ci_evidence={binding}\n")
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
         parser.exit(1, f"zorki release preflight: {error}\n")
 

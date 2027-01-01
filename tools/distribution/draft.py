@@ -3,23 +3,30 @@
 
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
+from urllib.parse import urlencode
 
 from archive import ROOT, read_regular
 from assets import MANIFEST, PROVENANCE, STABLE_VERSION, file_digest, require_digest, verified_assets
-from github import MAIN_REF, REPOSITORY, get_json, paged_records, require_main_scope
+from github import MAIN_REF, REPOSITORY, get_json, paged_records, release_writer, require_main_scope
+from preflight import ci_evidence_key, main_ci
 
 
 def create_draft(directory, bundle, *, version, repository, ref, commit, approved_commit, manifest_digest,
-                 run=subprocess.check_output, read=get_json):
+                 release_run, release_attempt, ci_evidence, write, run=subprocess.check_output, read=get_json,
+                 review_ci=main_ci):
     require_main_scope(repository, ref, commit)
     if approved_commit != commit or not STABLE_VERSION.fullmatch(version):
         raise ValueError("Expected the approved commit and stable release version.")
     if bundle.name != PROVENANCE:
         raise ValueError("Expected the release provenance bundle.")
+    evidence = ci_evidence.split(":")
+    if len(evidence) != 4 or evidence[:2] != [str(release_run), str(release_attempt)]:
+        raise ValueError("Run preflight again in this release attempt before creating a draft.")
     assets = verified_assets(directory, version)
 
     with tempfile.TemporaryDirectory(prefix="zorki-draft-") as work:
@@ -51,24 +58,34 @@ def create_draft(directory, bundle, *, version, repository, ref, commit, approve
             "sh", str(ROOT / "tools/distribution/check_tag.sh"), "--allow-missing",
             tag, commit, f"https://github.com/{REPOSITORY}.git",
         ]
-        run(tag_check)
+        tagged_before = run(tag_check).decode("ascii").strip()
+        if ci_evidence_key(release_run, release_attempt, *review_ci(commit, read=read)) != ci_evidence:
+            raise ValueError("Main CI changed after preflight. Review the current attempt before creating a draft.")
 
         try:
-            run([
-                "gh", "release", "create", tag, *(str(path) for path in attachments),
-                "--repo", REPOSITORY, "--draft", "--target", commit,
-                "--title", f"ZORKI {tag}", "--generate-notes",
-            ])
+            draft = write(f"https://api.github.com/{releases}", json.dumps({
+                "tag_name": tag, "target_commitish": commit, "draft": True,
+                "name": f"ZORKI {tag}", "generate_release_notes": True,
+            }).encode("utf-8"), "application/json")
+            release_id = draft.get("id")
+            if type(release_id) is not int or release_id < 1 or draft.get("draft") is not True:
+                raise ValueError("GitHub did not return a newly created draft.")
+            if draft.get("tag_name") != tag or (tagged_before != commit and draft.get("target_commitish") != commit):
+                raise ValueError("The newly created draft does not match the reviewed tag and SHA.")
+            upload_url = f"https://uploads.github.com/{releases}/{release_id}/assets"
+            for path in attachments:
+                uploaded = write(f"{upload_url}?{urlencode({'name': path.name})}",
+                                 read_regular(path), "application/octet-stream")
+                if uploaded.get("name") != path.name or uploaded.get("state") != "uploaded":
+                    raise ValueError(f"GitHub did not confirm the upload of {path.name}.")
+
             tagged = run(tag_check).decode("ascii").strip()
             drafts = find_release()
-            if len(drafts) != 1 or drafts[0].get("draft") is not True:
-                raise ValueError("GitHub did not return exactly one release draft.")
+            if len(drafts) != 1 or drafts[0].get("draft") is not True or drafts[0].get("id") != release_id:
+                raise ValueError("GitHub did not return the same release draft after upload.")
             draft = drafts[0]
             if tagged != commit and draft.get("target_commitish") != commit:
                 raise ValueError("The uploaded draft points to a different source commit.")
-            release_id = draft.get("id")
-            if type(release_id) is not int or release_id < 1:
-                raise ValueError("GitHub returned an invalid draft ID.")
             uploaded = paged_records(read(f"{releases}/{release_id}/assets?per_page=100", paginate=True))
             actual = {item["name"]: (item["size"], item["digest"], item["state"]) for item in uploaded}
             if len(uploaded) != len(expected) or actual != expected:
@@ -90,7 +107,9 @@ def main():
         release_id = create_draft(
             args.assets, args.bundle, version=env["RELEASE_VERSION"], repository=env["GITHUB_REPOSITORY"],
             ref=env["GITHUB_REF"], commit=env["GITHUB_SHA"], approved_commit=env["CANDIDATE_SHA"],
-            manifest_digest=env["REVIEWED_MANIFEST"],
+            manifest_digest=env["REVIEWED_MANIFEST"], release_run=int(env["GITHUB_RUN_ID"]),
+            release_attempt=int(env["GITHUB_RUN_ATTEMPT"]), ci_evidence=env["CI_EVIDENCE"],
+            write=release_writer(env["GH_TOKEN"]),
         )
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
         parser.exit(1, f"zorki release draft: {error}\n")

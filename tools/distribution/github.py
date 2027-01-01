@@ -3,6 +3,7 @@
 import json
 import re
 import subprocess
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 REPOSITORY = "zorki-labs/zorki"
@@ -33,3 +34,31 @@ def paged_records(pages, key=None):
     if any(page.get("total_count") != len(records) for page in pages):
         raise ValueError("GitHub returned incomplete or inconsistent evidence.")
     return records
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def release_writer(token):
+    if not token:
+        raise ValueError("GitHub release writes require a token.")
+    opener = build_opener(NoRedirect())
+
+    def post(url, data, content_type):
+        request = Request(url, method="POST", data=data, headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2026-03-10",
+            "Content-Type": content_type,
+        })
+        # A failed request may already have reached GitHub. Never retry a write.
+        with opener.open(request, timeout=60) as response:
+            limit = 2 * 1024 * 1024
+            body = response.read(limit + 1)
+            if response.status != 201 or len(body) > limit:
+                raise ValueError("Unexpected response from a GitHub release write.")
+            return json.loads(body)
+
+    return post

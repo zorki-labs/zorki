@@ -43,6 +43,8 @@ jobs:
     permissions:
       contents: read
       actions: read # Review the exact main CI run and attempt.
+    outputs:
+      ci_evidence: ${{ steps.review.outputs.ci_evidence }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,13 +55,16 @@ jobs:
           version: '0.11.19'
           enable-cache: false
       - name: Review the checked-out source and exact CI attempt
+        id: review
         env:
           GH_TOKEN: ${{ github.token }}
           PREPARE_DRAFT: ${{ inputs.prepare_draft }}
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
           REVIEWED_MANIFEST: ${{ inputs.manifest_sha256 }}
           REVIEWED_FORMULA: ${{ inputs.formula_sha256 }}
-        run: uv run --no-project --python 3.13 python tools/distribution/preflight.py --summary "$GITHUB_STEP_SUMMARY"
+        run: >-
+          uv run --no-project --python 3.13 python tools/distribution/preflight.py
+          --summary "$GITHUB_STEP_SUMMARY" --github-output "$GITHUB_OUTPUT"
 
   build:
     name: Build and verify ${{ matrix.target }}
@@ -210,13 +215,14 @@ jobs:
 
   draft:
     name: Create the release draft
-    needs: attest
+    needs: [preflight, attest]
     if: inputs.prepare_draft && inputs.candidate_sha == github.sha && github.repository == 'zorki-labs/zorki' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:
       contents: write # Create and attach assets to a GitHub Release draft.
       attestations: read # Verify provenance before creating the draft.
+      actions: read # Refresh the main CI attempt immediately before the draft write.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -237,4 +243,5 @@ jobs:
           PREPARE_DRAFT: ${{ inputs.prepare_draft }}
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
           REVIEWED_MANIFEST: ${{ inputs.manifest_sha256 }}
+          CI_EVIDENCE: ${{ needs.preflight.outputs.ci_evidence }}
         run: python3 tools/distribution/draft.py --assets assets --bundle provenance/zorki-build-provenance.sigstore.json
