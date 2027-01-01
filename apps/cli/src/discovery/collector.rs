@@ -23,11 +23,6 @@ struct Collection<'a, 'session> {
     budget: ReadBudget,
 }
 
-pub(crate) fn discover(plan: &DiscoveryPlan) -> Vec<configuration::LocalSource> {
-    let roots = UserRoots::open(plan);
-    configuration::collect(plan.configurations, &roots, &mut plan.budget())
-}
-
 pub(crate) fn collect(plan: &DiscoveryPlan) -> Inventory {
     collect_inventory(
         plan,

@@ -1,4 +1,2 @@
 /target/
-/apps/web/node_modules/
-/apps/web/dist/
 .DS_Store

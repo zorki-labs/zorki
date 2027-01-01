@@ -1,7 +1,7 @@
 # Contributing to Zorki
 
 Use stable Rust 1.91 or later with rustfmt and Clippy. Cargo builds the library
-and CLI without Node.js. Keep changes and documentation in English. Use
+and CLI. Keep changes and documentation in English. Use
 synthetic fixtures. Describe report semantics in the relevant public guide.
 Keep core analysis synchronous and deterministic. Keep filesystem access,
 platform integration and rendering in the application. Review public Rust
@@ -26,12 +26,12 @@ and cache its dependencies explicitly. Ordinary builds use the host target.
 ```sh
 rustup target add x86_64-pc-windows-gnu
 cargo fetch --locked --target x86_64-pc-windows-gnu
-cargo check --locked --offline -p zorki --all-targets --no-default-features \
+cargo check --locked --offline -p zorki --all-targets \
   --target x86_64-pc-windows-gnu --target-dir target/windows-check
 ```
 
 The cross-check compiles the CLI and Windows tests. Run
-`cargo test --locked --offline -p zorki --no-default-features` on Windows
+`cargo test --locked --offline -p zorki` on Windows
 to verify native filesystem and command behavior.
 
 Run the nine [synthetic examples](examples/README.md) and check the README
@@ -47,7 +47,7 @@ functions. Clippy flags candidates for splitting by responsibility.
 For the CLI inventory release, build into its own target directory.
 
 ```sh
-cargo build --release --locked --no-default-features --target-dir target/cli -p zorki
+cargo build --release --locked --target-dir target/cli -p zorki
 ```
 
 Validate the actual inspect JSON output and negative cases with the cached
@@ -69,22 +69,6 @@ uv run --offline --python 3.13 --script examples/gitlab-ci/check.py \
   --archive "target/dist/$package/$package.tar.gz"
 ```
 
-For the browser build also run the frontend checks and the application suite
-with the `browser` feature enabled.
-
-```sh
-npm --prefix apps/web ci
-npm --prefix apps/web run lint
-npm --prefix apps/web run build
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace --all-features
-```
-
-Biome formats the frontend and lints the hand-written source. Run
-`npm --prefix apps/web run format` to apply the formatter. Use single quotes in
-TypeScript imports. When changing the local Protocol Buffers schema, regenerate
-and check in the browser client with `npm --prefix apps/web run generate`.
-
 Use the release executable and synthetic workloads for performance
 measurements. Record the platform, Rust version, inputs and timing method.
 Review [SECURITY.md](SECURITY.md) when a change touches files, report fields
@@ -94,19 +78,18 @@ or diagnostics.
 
 Use Python 3.9 or later and a cached Cargo toolchain with Rust documentation
 on macOS or Linux (ARM64 or x86-64). The build uses a fresh release target
-directory with default features disabled. It writes the archive and SHA-256
-file under `target/dist/<package>/`. The archive contains only the CLI, recipient
-README, the project license, third-party notices and the two formatter
-fixtures from the existing examples.
+directory. It writes the archive and SHA-256 file under
+`target/dist/<package>/`. The archive contains only the CLI, recipient README,
+the project license, third-party notices and the two formatter fixtures from
+the existing examples.
 The build remaps local source, home, Cargo cache, toolchain and build
 paths and checks the executable bytes for those prefixes before packaging.
 Its temporary compiler wrapper appends remaps after Cargo selects its flags.
 An outer wrapper supplied through `RUSTC_WRAPPER` is chained by the pilot wrapper.
 [Rust path remapping](https://doc.rust-lang.org/rustc/remap-source-paths.html)
 
-The build reads the target's locked normal Cargo dependency graph without
-default features and includes cached license and attribution text for that
-graph. The compiler invocation for the CLI supplies the sysroot for the Rust
+The build reads the target's locked normal Cargo dependency graph and
+includes cached license and attribution text for that graph. The compiler invocation for the CLI supplies the sysroot for the Rust
 Standard Library copyright document and its license texts. Missing license
 materials stop the build.
 [Cargo metadata reference](https://doc.rust-lang.org/cargo/commands/cargo-metadata.html)
@@ -157,7 +140,7 @@ For an offline source installation check, select a new user-owned root.
 
 ```sh
 install_root=$(mktemp -d)
-cargo install --locked --offline --path apps/cli --no-default-features --root "$install_root"
+cargo install --locked --offline --path apps/cli --root "$install_root"
 "$install_root/bin/zorki" --version
 cargo uninstall --root "$install_root" zorki
 ```
@@ -180,8 +163,7 @@ builds the selected commit with Rust 1.91.0 on four GitHub-hosted runners.
 | Linux ARM64 | `ubuntu-22.04-arm` |
 | Linux x86-64 | `ubuntu-22.04` |
 
-Each job runs workspace tests and packaging tests, builds the CLI with
-default features disabled, and exercises the extracted archive with networking
+Each job runs workspace tests and packaging tests, builds the CLI and exercises the extracted archive with networking
 disabled. The assembly step requires all four targets and verifies the archive
 contents, checksums, and each SBOM against the pinned CycloneDX 1.6 schema.
 It also verifies the SBOM's archive identity and requires the `zorki-core`
@@ -297,13 +279,13 @@ changes, check the links, field names and distinction between shipped behavior
 and proposals. For a change to data handling, include the following evidence.
 
 1. **Map the data.** Name each new input, its purpose and the smallest fields
-   needed. List where each field appears, including errors, debug output, RPC
-   payloads and saved artifacts. Explain when the data disappears. Update
+   needed. List where each field appears, including errors, debug output
+   and saved artifacts. Explain when the data disappears. Update
    [SECURITY.md](SECURITY.md) and the affected report guide when behavior changes.
 2. **Test disclosure.** Use temporary home and project directories. Put distinct
    synthetic markers in excluded fields, an absolute path, an unsupported
    setting and malformed input. Assert that markers are absent from stdout,
-   stderr, debug output and any affected API or UI. Also assert that an
+   stderr, debug output and any affected API. Also assert that an
    allowed control value survives. Check default and verbose output where
    supported. Keep real user data out of fixtures and CI logs.
 3. **Test scope.** Verify that CI and redirected discovery stop before the
@@ -312,7 +294,7 @@ and proposals. For a change to data handling, include the following evidence.
 4. **Test offline operation.** Review new dependencies for network and storage
    defaults. With dependencies already built, run the affected scenarios with
    outbound access blocked. Check attempted connections as well as failures.
-   The browser build may use its authenticated loopback session. Check that
+   Check that
    the run leaves no report, cache or snapshot behind by default.
 5. **Test conclusions.** Include a counterexample where a declared capability
    is unavailable or unverified. Confirm that the output describes the

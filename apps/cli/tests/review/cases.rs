@@ -158,7 +158,7 @@ fn edit_and_restore_one_copy_changes_only_the_review() {
 
     fs::write(&skill, CHANGED).unwrap();
     assert_eq!(
-        run(&["review", "--cli"]),
+        run(&["review"]),
         include_str!("../fixtures/review/changed.txt")
     );
     assert_eq!(run(&["list", "--verbose"]), before_inventory);

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{self, PathBuf};
 
-use zorki_core::{MAX_INPUT_BYTES, inventory::InputIssue};
+use zorki_core::inventory::InputIssue;
 
 use super::configuration::Configuration;
 use super::locations::{Overrides, RootOverride, SkillGroup, SkillScope};
@@ -15,7 +15,6 @@ use crate::local_fs::ReadBudget;
 
 #[derive(Clone, Copy)]
 pub(crate) enum RequestedEvidence {
-    Configurations,
     Inventory,
     Review,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -25,7 +24,7 @@ pub(crate) enum RequestedEvidence {
 impl RequestedEvidence {
     pub(super) fn baseline(self) -> bool {
         match self {
-            Self::Configurations | Self::Inventory | Self::Review => false,
+            Self::Inventory | Self::Review => false,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             Self::Baseline => true,
         }
@@ -39,11 +38,6 @@ pub(super) struct ProjectPlan {
     pub(super) lock_file: &'static str,
 }
 
-struct Limits {
-    entries: usize,
-    bytes: usize,
-}
-
 /// The selected sources and evidence for one invocation, before opening any input.
 pub(crate) struct DiscoveryPlan {
     pub(super) evidence: RequestedEvidence,
@@ -53,7 +47,6 @@ pub(crate) struct DiscoveryPlan {
     pub(super) configurations: &'static [Configuration],
     pub(super) user_skills: Vec<&'static SkillGroup>,
     pub(super) project: Option<ProjectPlan>,
-    limits: Limits,
 }
 
 /// A Skill review selection including its optional package reads.
@@ -96,18 +89,13 @@ impl DiscoveryPlan {
         evidence: RequestedEvidence,
         read_override: impl FnMut(RootOverride) -> Option<OsString>,
     ) -> Self {
-        let config_only = matches!(evidence, RequestedEvidence::Configurations);
         let configurations: &[_] = if matches!(evidence, RequestedEvidence::Review) {
             &[]
         } else {
             &CONFIGURATIONS
         };
-        let user_skills: Vec<_> = if config_only {
-            Vec::new()
-        } else {
-            skill_groups().collect()
-        };
-        let project = (!config_only && !user_only).then(|| ProjectPlan {
+        let user_skills: Vec<_> = skill_groups().collect();
+        let project = (!user_only).then(|| ProjectPlan {
             explicit: project.is_some(),
             path: project
                 .map_or_else(std::env::current_dir, path::absolute)
@@ -131,17 +119,6 @@ impl DiscoveryPlan {
             .filter(|root| seen.insert(root.variable))
             .collect();
         let overrides = Overrides::capture(&override_roots, read_override);
-        let limits = if config_only {
-            Limits {
-                entries: 0,
-                bytes: configurations.len() * (MAX_INPUT_BYTES + 1),
-            }
-        } else {
-            Limits {
-                entries: MAX_ENTRIES,
-                bytes: MAX_TOTAL_BYTES,
-            }
-        };
         Self {
             evidence,
             home,
@@ -150,19 +127,17 @@ impl DiscoveryPlan {
             configurations,
             user_skills,
             project,
-            limits,
         }
     }
 
     pub(super) fn budget(&self) -> ReadBudget {
-        ReadBudget::new(self.limits.entries, self.limits.bytes)
+        ReadBudget::new(MAX_ENTRIES, MAX_TOTAL_BYTES)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use zorki_core::inventory::SourceKind;
-    use zorki_core::mcp::Format;
 
     use super::*;
 
@@ -299,47 +274,11 @@ mod tests {
             Err(InputIssue::EntryLimit)
         );
 
-        let review = DiscoveryPlan::build(
-            Some(home.clone()),
-            None,
-            true,
-            RequestedEvidence::Review,
-            |_| None,
-        );
+        let review =
+            DiscoveryPlan::build(Some(home), None, true, RequestedEvidence::Review, |_| None);
         assert!(review.project.is_none());
         assert!(review.configurations.is_empty());
         assert!(matches!(review.evidence, RequestedEvidence::Review));
         assert_eq!(review.user_skills.len(), inventory.user_skills.len());
-
-        let mut overrides_read = Vec::new();
-        let configs = DiscoveryPlan::build(
-            Some(home),
-            Some(project.clone()),
-            false,
-            RequestedEvidence::Configurations,
-            |root| {
-                overrides_read.push(root.variable);
-                Some(project.clone().into_os_string())
-            },
-        );
-        assert!(configs.project.is_none());
-        assert!(configs.user_skills.is_empty());
-        assert_eq!(
-            configs
-                .configurations
-                .iter()
-                .map(|config| config.format)
-                .collect::<Vec<_>>(),
-            [
-                Format::CodexToml,
-                Format::CursorJson,
-                Format::ClaudeCodeJson
-            ],
-        );
-        assert_eq!(overrides_read, ["CODEX_HOME"]);
-        assert_eq!(
-            configs.budget().charge_entries(1),
-            Err(InputIssue::EntryLimit)
-        );
     }
 }

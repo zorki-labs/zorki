@@ -311,7 +311,7 @@ def release_metadata(target):
     metadata = json.loads(subprocess.check_output(
         [
             "cargo", "metadata", "--locked", "--offline", "--format-version", "1",
-            "--no-default-features", "--filter-platform", target,
+            "--filter-platform", target,
         ],
         cwd=ROOT,
     ))
@@ -364,7 +364,7 @@ def build(requested_target, *, sbom=False):
         subprocess.run(
             [
                 "cargo", "build", "--release", "--locked", "--offline",
-                "--no-default-features", "-p", "zorki", "--target", target,
+                "-p", "zorki", "--target", target,
                 "--target-dir", str(target_dir),
             ],
             cwd=ROOT,

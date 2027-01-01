@@ -6,7 +6,7 @@ standard shell utilities, with no assistant, MCP server or account. Build the
 CLI with Rust 1.91 or later. The first build may fetch dependencies.
 
 ```sh
-cargo build --release --locked --no-default-features --target-dir target/cli -p zorki
+cargo build --release --locked --target-dir target/cli -p zorki
 sh examples/demo.sh
 ```
 
@@ -27,7 +27,7 @@ For a downstream merge request job, see the [GitLab CI pilot](gitlab-ci/README.m
 | [What did script analysis add?](#what-did-script-analysis-add) | `sh examples/demo.sh network` | `review`, `review --packages` |
 | [Do the user and project copies agree?](#do-the-user-and-project-copies-agree) | `sh examples/demo.sh copies` | `review` |
 | [What can I find with zero MCP servers?](#what-can-i-find-with-zero-mcp-servers) | `sh examples/demo.sh inventory` | `list -v` |
-| [Which MCP tool appeared in the allow list?](#which-mcp-tool-appeared-in-the-allow-list) | `sh examples/demo.sh mcp` | `demo --cli` |
+| [Which MCP tool appeared in the allow list?](#which-mcp-tool-appeared-in-the-allow-list) | `sh examples/demo.sh mcp` | `demo` |
 | [How do I consume the report in a tool?](#how-do-i-consume-the-report-in-a-tool) | `sh examples/demo.sh json` | `inspect DIR --json --allow-redirected-output` |
 | [What does an ID mean?](#what-does-an-id-mean) | `sh examples/demo.sh explain` | `explain CAP-001`, `explain SKL-003` |
 
@@ -111,7 +111,7 @@ server stays disabled. Compare the same [Codex inputs](codex/README.md)
 directly from the checkout.
 
 ```sh
-./target/cli/release/zorki diff examples/codex/before.toml examples/codex/after.toml --cli
+./target/cli/release/zorki diff examples/codex/before.toml examples/codex/after.toml
 ```
 
 Confirm the new declaration was intentional. Check runtime availability and

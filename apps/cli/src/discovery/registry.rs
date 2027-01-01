@@ -72,10 +72,3 @@ pub(crate) fn file_format(path: &Path, explicit: Option<Format>) -> Result<Forma
             "Cannot infer the configuration format from this filename. Select a format explicitly.",
         )
 }
-
-#[cfg(feature = "browser")]
-pub(crate) fn configuration_formats() -> impl Iterator<Item = (&'static str, Format)> {
-    CONFIGURATIONS
-        .iter()
-        .map(|config| (config.id, config.format))
-}

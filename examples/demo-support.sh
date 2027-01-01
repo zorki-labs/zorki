@@ -8,7 +8,7 @@ resolve_binary() {
     esac
     if [ ! -f "$binary" ] || [ ! -x "$binary" ]; then
         printf '%s\n' 'Zorki executable unavailable. Build it from the checkout:' \
-            '  cargo build --release --locked --no-default-features --target-dir target/cli -p zorki' >&2
+            '  cargo build --release --locked --target-dir target/cli -p zorki' >&2
         exit 2
     fi
 }

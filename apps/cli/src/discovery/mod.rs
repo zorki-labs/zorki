@@ -10,13 +10,8 @@ mod registry;
 pub(crate) mod selected;
 mod shared;
 
-pub(crate) use collector::{collect, discover, review};
-#[cfg(feature = "browser")]
-pub(crate) use configuration::LocalError;
-pub(crate) use configuration::LocalSource;
+pub(crate) use collector::{collect, review};
 pub(crate) use plan::{DiscoveryPlan, RequestedEvidence, ReviewPlan};
-#[cfg(feature = "browser")]
-pub(crate) use registry::configuration_formats;
 pub(crate) use registry::{file_format, parse_format};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use {

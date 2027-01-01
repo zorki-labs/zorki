@@ -71,7 +71,7 @@ case "$1" in
         zorki_with_consent list -v
         ;;
     mcp)
-        zorki demo --cli
+        zorki demo
         ;;
     partial)
         create_formatter "$formatter" network

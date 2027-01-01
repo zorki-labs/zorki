@@ -2,9 +2,8 @@
 
 `zorki inspect DIR --json` writes one compact UTF-8 object and a trailing
 LF to stdout. This is the machine format for one explicitly selected Skill.
-It works in both the standalone CLI and the browser build. `--json` conflicts
-with `-v` and `--verbose`. Use `scan --format` or `diff --format` to select
-an input configuration adapter for those commands.
+`--json` conflicts with `-v` and `--verbose`. Use `scan --format` or
+`diff --format` to select an input configuration adapter for those commands.
 
 | Result | stdout | Exit status |
 |---|---|---:|
@@ -178,7 +177,7 @@ endpoints, command arguments, credentials, parser messages and fingerprints.
 Build and generate the complete and partial documents locally.
 
 ```sh
-cargo build --release --locked --offline --no-default-features --target-dir target/cli -p zorki
+cargo build --release --locked --offline --target-dir target/cli -p zorki
 uv run --offline --python 3.13 --script apps/cli/tests/inspect_json_schema.py \
   --cli target/cli/release/zorki --examples-dir target/inspect-json/examples
 ```

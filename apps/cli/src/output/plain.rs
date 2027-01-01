@@ -11,7 +11,6 @@ pub(crate) use inventory::{render_inventory, render_summary};
 mod review;
 pub(crate) use review::render_review;
 
-use crate::discovery::LocalSource;
 use crate::evidence::terminal_key;
 
 use zorki_core::mcp::{
@@ -92,7 +91,7 @@ pub(crate) fn render(out: &mut impl Write, report: &Report, demo: bool) -> io::R
     if demo {
         writeln!(
             out,
-            "\nUse your own files\n  zorki scan ./config.toml --cli\n  zorki diff ./before.toml ./after.toml --cli"
+            "\nUse your own files\n  zorki scan ./config.toml\n  zorki diff ./before.toml ./after.toml"
         )?;
     }
     Ok(())
@@ -138,48 +137,6 @@ fn render_warnings(out: &mut impl Write, snapshot: &Snapshot) -> io::Result<()> 
             }
             _ => writeln!(out, "  Some settings could not be analyzed.")?,
         }
-    }
-    Ok(())
-}
-
-pub(crate) fn render_local(out: &mut impl Write, sources: &[LocalSource]) -> io::Result<()> {
-    writeln!(out, "ZORKI | local discovery")?;
-    for source in sources {
-        writeln!(out, "\n{} | {}", source.format.assistant(), source.location)?;
-        match &source.result {
-            Ok(report) => {
-                let snapshot = report.after();
-                let section = source.format.server_section();
-                if !snapshot.has_server_section {
-                    writeln!(out, "  Section {section} absent")?;
-                } else if snapshot.servers.is_empty() {
-                    writeln!(out, "  Section {section} is empty")?;
-                } else {
-                    render_servers(out, snapshot, None)?;
-                }
-                render_warnings(out, snapshot)?;
-            }
-            Err(error) => writeln!(out, "  {error}")?,
-        }
-    }
-    writeln!(
-        out,
-        "\nScope: user-level declarations. Project settings, profiles, plugins, Skills, and organization settings are outside this report."
-    )?;
-    writeln!(
-        out,
-        "Discovery does not verify installed assistants, active servers, available tools, or account permissions."
-    )?;
-    if sources.iter().all(|source| {
-        source
-            .result
-            .as_ref()
-            .map_or(true, |report| report.after().servers.is_empty())
-    }) {
-        writeln!(
-            out,
-            "\nInspect a file or open the synthetic demo\n  zorki scan ./config.toml --cli\n  zorki demo --cli"
-        )?;
     }
     Ok(())
 }

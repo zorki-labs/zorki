@@ -4,8 +4,8 @@ This synthetic pair uses reserved example domains. Compare the files from the
 repository root.
 
 ```sh
-./target/cli/release/zorki scan examples/codex/before.toml --cli
-./target/cli/release/zorki diff examples/codex/before.toml examples/codex/after.toml --cli
+./target/cli/release/zorki scan examples/codex/before.toml
+./target/cli/release/zorki diff examples/codex/before.toml examples/codex/after.toml
 ```
 
 The [reference output](expected-diff.txt) shows a single addition to

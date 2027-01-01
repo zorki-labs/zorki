@@ -7,8 +7,7 @@ loading. It treats every configuration and stored baseline as untrusted.
 ## Local processing and sharing
 
 The installed tool must work without an account, API key, external model,
-telemetry or background checks for updates. The optional browser interface
-uses the local session described below. Dependency downloads during builds
+telemetry or background checks for updates. Dependency downloads during builds
 and development tooling are separate from this runtime boundary.
 
 The following rules apply to new sources and output modes as well.
@@ -18,7 +17,7 @@ The following rules apply to new sources and output modes as well.
 | Configuration and Skill files | Use bounded, read-only inputs. Treat instructions as untrusted text. Never resolve credentials, run helpers or contact a declared service. |
 | Names and descriptions | A name may identify a person, customer or private repository. Prefer counts for shared summaries. Keep free text out of diagnostics and omit unnecessary excerpts. |
 | Source locations | Use basenames or bounded home-relative or project-relative labels. Do not expose absolute personal paths or link targets. |
-| Terminal, CI and browser | Apply an explicit field allowlist before rendering. Keep the same exclusions in verbose output, errors, RPCs and debug representations. |
+| Terminal and CI | Apply an explicit field allowlist before rendering. Keep the same exclusions in verbose output, errors and debug representations. |
 | Reports and snapshots | Keep reports in memory. Persist projected baselines only via explicit [`snapshot`](#local-baselines). |
 
 Even a filtered report can identify people or reveal internal systems.
@@ -40,8 +39,7 @@ Follow the deployment owner's incident procedure for any required notices.
   FIFO cannot stall the open. Bound each read and each core input to 1 MiB.
 - Select the adapter from an allowlisted format ID or a recognized basename
   or extension. Keep filenames and format selection separate from file
-  contents. The picker sends selected bytes to the authenticated loopback
-  service, which applies the same format rules as the CLI. Display labels
+  contents. Display labels
   are sanitized separately.
 - Validate UTF-8 and TOML or JSON. Reject malformed supported settings and
   repeated keys in the JSON root, the `mcpServers` object, or a server object.
@@ -88,9 +86,7 @@ descriptors carry fixed metadata and no collected source values.
   The discovery plan is invocation-local. Absolute roots and override values
   are used for application control and are excluded from report and baseline
   fields. A planned location provides no evidence of presence or access.
-- Perform discovery in the application process. Browser requests have no API
-  for opening paths or repeating filesystem discovery. They receive the
-  initial projected report or analyze bytes chosen through the file picker.
+- Perform discovery in the application process.
 
 ## Skills Inventory
 
@@ -118,8 +114,7 @@ descriptors carry fixed metadata and no collected source values.
   consent guard covers all inventory modes before files are opened.
 - Drop manifest and lock bytes after projection. The in-memory inventory
   keeps the projected names, descriptions, relative paths, resource counts,
-  lock evidence, and typed diagnostics for the CLI invocation. The browser
-  API carries the existing MCP fields. The inventory is transient.
+  lock evidence, and typed diagnostics for the CLI invocation. The inventory is transient.
 - Inspection records keep bounded identities, operation types and safe
   reasons in memory. Coverage totals count known work, with incomplete or
   excluded checks kept distinct. The ledger contains no source bytes,
@@ -268,7 +263,7 @@ runner with no job secrets. See the [pilot setup](examples/gitlab-ci/README.md).
 
 - The export gate applies before reading state or collecting evidence.
   `changes` reads the existing baseline and current inputs. It does not create
-  directories, accept changes, or update the baseline. Ordinary CLI and browser
+  directories, accept changes, or update the baseline. Ordinary
   reports do not consult the store.
 - Use a private, versioned baseline per selected scope and profile with a retention period
   controlled by `snapshot --replace` and `snapshot --delete`. State uses
@@ -323,26 +318,6 @@ runner with no job secrets. See the [pilot setup](examples/gitlab-ci/README.md).
   read. Detected inconsistencies leave coverage gaps and prevent publication.
   Metadata and a sequential walk cannot establish a stable filesystem
   point in time. State files and backups permit guesses about known contents.
-
-## Browser session
-
-- Bind only `127.0.0.1` on an ephemeral port. Require its exact authority,
-  require a matching Origin when present, and reject cross-origin browser
-  fetch metadata. Report RPCs require a random 256-bit bearer credential.
-- Pass the credential in the browser URL fragment and clear that fragment
-  during initialization. The app keeps the credential in memory and applies
-  a no-referrer policy. The terminal prints the loopback origin alone.
-  Run Zorki again to open a new session after reloading the tab.
-- Read only files chosen through the browser picker. Each file has a 1 MiB
-  limit. A separate gRPC message limit bounds the combined upload; the server
-  accepts bytes and a display label. It treats file names as metadata and
-  strips any directory components. Browser uploads are analyzed in memory.
-- Apply a request deadline and allow one browser analysis at a time. Serve
-  only embedded assets with a same-origin Content Security Policy,
-  `no-store`, `nosniff`, and frame denial. Render projected identifiers as
-  text. The optional appearance preference contains only the theme name.
-- Stop the listener on startup fallback and Ctrl+C. Report data lives in the
-  running application and browser tab for the duration of their use.
 
 ## Reporting vulnerabilities
 

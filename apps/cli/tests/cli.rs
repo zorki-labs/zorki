@@ -24,7 +24,7 @@ const LOCAL_CLAUDE: &[u8] = br#"{
 #[test]
 fn discovery_reports_empty_home_and_distinct_section_states() {
     let temp = TempDir::new();
-    let output = report(temp.list().arg("--cli").output().unwrap());
+    let output = report(temp.list().output().unwrap());
     assert!(output.starts_with("ZORKI | local discovery"));
     assert_eq!(output.matches("File not found").count(), 3);
     for path in [
@@ -34,7 +34,7 @@ fn discovery_reports_empty_home_and_distinct_section_states() {
     ] {
         assert!(output.contains(path));
     }
-    assert!(output.contains("zorki demo --cli"));
+    assert!(output.contains("zorki demo"));
     assert!(!output.contains("issues.update"));
 
     temp.write(".cursor/mcp.json", br#"{"mcpServers": {}}"#);
@@ -51,7 +51,7 @@ fn discovery_keeps_matching_names_separate_and_redacts_values() {
     temp.write(".cursor/mcp.json", LOCAL_CURSOR);
     temp.write(".claude.json", LOCAL_CLAUDE);
     temp.write(".env", b"unrelated_file_secret");
-    let output = report(temp.list().arg("--cli").output().unwrap());
+    let output = report(temp.list().output().unwrap());
     for text in [
         "Codex | ~/.codex/config.toml",
         "Cursor | ~/.cursor/mcp.json",
@@ -73,14 +73,11 @@ fn discovery_keeps_matching_names_separate_and_redacts_values() {
 fn redirected_discovery_requires_explicit_consent() {
     let temp = TempDir::new();
     temp.write(".codex/config.toml", LOCAL_CODEX);
-    for args in [None, Some("--cli")] {
-        let output = temp.zorki().args(args).output().unwrap();
-        let error = failure(output);
-        assert!(error.contains("--allow-redirected-output"));
-        assert!(!error.contains("shared"));
-        assert!(!error.contains("items.read"));
-    }
-    let output = report(temp.list().arg("--cli").output().unwrap());
+    let error = failure(temp.zorki().output().unwrap());
+    assert!(error.contains("--allow-redirected-output"));
+    assert!(!error.contains("shared"));
+    assert!(!error.contains("items.read"));
+    let output = report(temp.list().output().unwrap());
     assert!(output.contains("items.read"));
 }
 
@@ -199,7 +196,7 @@ fn manual_commands_and_demo_do_not_add_discovered_sources() {
     let before = example("before.toml");
     let after = example("after.toml");
     for result in [
-        temp.zorki().args(["demo", "--cli"]).output(),
+        temp.zorki().args(["demo"]).output(),
         temp.zorki().arg("scan").arg(&after).output(),
         temp.zorki().arg("diff").args([before, after]).output(),
     ] {
@@ -258,8 +255,8 @@ fn example(name: &str) -> PathBuf {
 }
 
 #[test]
-fn embedded_demo_works_in_cli_mode_and_marks_its_sources() {
-    let result = zorki().args(["demo", "--cli"]).output().unwrap();
+fn embedded_demo_marks_its_sources() {
+    let result = zorki().args(["demo"]).output().unwrap();
     assert!(result.status.success());
     assert!(result.stderr.is_empty());
     let stdout = String::from_utf8(result.stdout).unwrap();
@@ -269,19 +266,16 @@ fn embedded_demo_works_in_cli_mode_and_marks_its_sources() {
 }
 
 #[test]
-fn selected_diff_matches_the_reference_and_works_without_the_flag() {
-    for flag in [None, Some("--cli")] {
-        let result = zorki()
-            .arg("diff")
-            .arg(example("before.toml"))
-            .arg(example("after.toml"))
-            .args(flag)
-            .output()
-            .unwrap();
-        assert!(result.status.success());
-        assert!(result.stderr.is_empty());
-        assert_eq!(String::from_utf8(result.stdout).unwrap(), EXPECTED);
-    }
+fn selected_diff_matches_the_reference() {
+    let result = zorki()
+        .arg("diff")
+        .arg(example("before.toml"))
+        .arg(example("after.toml"))
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    assert!(result.stderr.is_empty());
+    assert_eq!(String::from_utf8(result.stdout).unwrap(), EXPECTED);
 }
 
 #[test]
@@ -401,7 +395,7 @@ url = "https://example.invalid/synthetic_url_secret"
 http_headers = { Authorization = "synthetic_header_secret" }
 "#,
     );
-    let result = zorki().arg("scan").arg(path).arg("--cli").output().unwrap();
+    let result = zorki().arg("scan").arg(path).output().unwrap();
     assert!(result.status.success());
     assert!(result.stderr.is_empty());
     let stdout = String::from_utf8(result.stdout).unwrap();

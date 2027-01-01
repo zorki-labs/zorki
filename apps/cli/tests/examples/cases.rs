@@ -182,7 +182,6 @@ fn mcp_matches_the_file_diff_and_explain_uses_the_built_in_catalog() {
             .arg("diff")
             .arg(super::example("before.toml"))
             .arg(super::example("after.toml"))
-            .arg("--cli")
             .output()
             .unwrap(),
     );
@@ -191,7 +190,6 @@ fn mcp_matches_the_file_diff_and_explain_uses_the_built_in_catalog() {
         super::zorki()
             .arg("scan")
             .arg(super::example("before.toml"))
-            .arg("--cli")
             .output()
             .unwrap(),
     );

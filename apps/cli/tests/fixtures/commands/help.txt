@@ -2,8 +2,7 @@ See what your AI agents can access.
 
 Usage: zorki [OPTIONS] [COMMAND]
 
-Without a command, show a local environment summary in the CLI build.
-The browser build opens the local report on an interactive terminal.
+Without a command, show a local environment summary.
 
 Local environment
   list       Show assistant configurations, Skills and MCP declarations
@@ -21,7 +20,6 @@ Reference and demo
   demo       Show the built-in synthetic comparison
 
 Options
-  --cli                       Use the terminal
   --allow-redirected-output   Allow local identifiers in redirected output or CI
   -h, --help                  Print help
   -V, --version               Print version

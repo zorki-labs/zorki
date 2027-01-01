@@ -77,8 +77,8 @@ jobs:
       - name: Test release sources
         run: |
           cargo fmt --all --check
-          cargo clippy --locked --offline --workspace --all-targets --no-default-features -- -D warnings
-          cargo test --locked --offline --workspace --no-default-features
+          cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+          cargo test --locked --offline --workspace
           python3 tools/distribution/test_archive.py
       - name: Package and smoke-test the CLI with networking disabled
         shell: bash

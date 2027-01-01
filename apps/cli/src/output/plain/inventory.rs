@@ -208,8 +208,8 @@ pub(crate) fn render_inventory(
     )?;
     if skills == 0 && servers == 0 {
         writeln!(out, "  Inspect a file or open the synthetic demo")?;
-        writeln!(out, "    zorki scan ./config.toml --cli")?;
-        writeln!(out, "    zorki demo --cli")?;
+        writeln!(out, "    zorki scan ./config.toml")?;
+        writeln!(out, "    zorki demo")?;
     }
     Ok(())
 }

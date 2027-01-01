@@ -29,21 +29,11 @@ fn three_project_skills_with_no_mcp_match_the_reference() {
     copy!("skills-lock.json");
     let compact = report(
         temp.list()
-            .arg("--cli")
             .current_dir(temp.0.join("project"))
             .output()
             .unwrap(),
     );
     assert_eq!(compact, include_str!("../fixtures/inventory/expected.txt"));
-    if !cfg!(feature = "browser") {
-        let default = report(
-            temp.list()
-                .current_dir(temp.0.join("project"))
-                .output()
-                .unwrap(),
-        );
-        assert_eq!(compact, default);
-    }
 
     let verbose = report(
         temp.list()

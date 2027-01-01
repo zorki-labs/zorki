@@ -7,8 +7,6 @@ mod output;
 mod snapshot;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod state;
-#[cfg(feature = "browser")]
-mod web;
 
 use std::io::{self, BufWriter, IsTerminal, Write};
 use std::path::Path;
@@ -24,50 +22,39 @@ use output::plain;
 const DEMO_BEFORE: &[u8] = include_bytes!("../../../examples/codex/before.toml");
 const DEMO_AFTER: &[u8] = include_bytes!("../../../examples/codex/after.toml");
 
-enum Run {
-    Local(Vec<discovery::LocalSource>),
-    Selected { report: Report, demo: bool },
-}
-
 fn main() -> ExitCode {
     let args = match args::parse() {
         Ok(args) => args,
         Err(status) => return status,
     };
-    let use_browser = match output_mode(&args) {
-        Ok(use_browser) => use_browser,
-        Err(status) => return status,
-    };
-    execute(args.command, use_browser)
+    if let Err(status) = check_output_consent(&args) {
+        return status;
+    }
+    execute(args.command)
 }
 
-fn output_mode(args: &Args) -> Result<bool, ExitCode> {
+/// Refuse redirected or CI output that could carry local identifiers.
+fn check_output_consent(args: &Args) -> Result<(), ExitCode> {
     let needs_consent = args
         .command
         .as_ref()
         .is_none_or(Command::requires_output_consent);
-    let browser_requested = cfg!(feature = "browser")
-        && !args.cli
-        && args.command.as_ref().is_none_or(Command::supports_browser);
-    let interactive = (needs_consent || browser_requested)
-        && io::stdout().is_terminal()
-        && std::env::var_os("CI").is_none_or(|value| value.is_empty());
-
-    if needs_consent && !interactive && !args.allow_redirected_output {
-        eprintln!(
-            "zorki: local identifiers could appear in logs. Use --allow-redirected-output to allow redirected output or CI for this run."
-        );
-        return Err(ExitCode::FAILURE);
+    if !needs_consent || args.allow_redirected_output {
+        return Ok(());
     }
-    Ok(browser_requested && interactive)
+    let interactive =
+        io::stdout().is_terminal() && std::env::var_os("CI").is_none_or(|value| value.is_empty());
+    if interactive {
+        return Ok(());
+    }
+    eprintln!(
+        "zorki: local identifiers could appear in logs. Use --allow-redirected-output to allow redirected output or CI for this run."
+    );
+    Err(ExitCode::FAILURE)
 }
 
-fn execute(command: Option<Command>, use_browser: bool) -> ExitCode {
+fn execute(command: Option<Command>) -> ExitCode {
     match command {
-        None if use_browser => {
-            let plan = DiscoveryPlan::for_cli(None, true, RequestedEvidence::Configurations);
-            render_run(Run::Local(discovery::discover(&plan)), true)
-        }
         None => {
             let plan = DiscoveryPlan::for_cli(None, false, RequestedEvidence::Inventory);
             let inventory = discovery::collect(&plan);
@@ -128,15 +115,13 @@ fn execute(command: Option<Command>, use_browser: bool) -> ExitCode {
             scope.user_only,
             packages,
         ),
-        Some(Command::Demo) => render_selected(demo_report(), true, use_browser),
-        Some(Command::Scan { file, format }) => {
-            render_selected(scan_file(&file, format), false, use_browser)
-        }
+        Some(Command::Demo) => render_selected(demo_report(), true),
+        Some(Command::Scan { file, format }) => render_selected(scan_file(&file, format), false),
         Some(Command::Diff {
             before,
             after,
             format,
-        }) => render_selected(diff_files(&before, &after, format), false, use_browser),
+        }) => render_selected(diff_files(&before, &after, format), false),
     }
 }
 
@@ -159,31 +144,14 @@ fn diff_files(before: &Path, after: &Path, format: Option<Format>) -> Result<Rep
     diff(before.source(), after.source()).map_err(|error| error.to_string())
 }
 
-fn render_selected(result: Result<Report, String>, demo: bool, use_browser: bool) -> ExitCode {
+fn render_selected(result: Result<Report, String>, demo: bool) -> ExitCode {
     match result {
-        Ok(report) => render_run(Run::Selected { report, demo }, use_browser),
+        Ok(report) => print_report(ExitCode::SUCCESS, |out| plain::render(out, &report, demo)),
         Err(message) => {
             eprintln!("zorki: {message}");
             ExitCode::FAILURE
         }
     }
-}
-
-fn render_run(run: Run, use_browser: bool) -> ExitCode {
-    #[cfg(feature = "browser")]
-    if use_browser {
-        if web::show(&run) {
-            return ExitCode::SUCCESS;
-        }
-        eprintln!("zorki: browser unavailable, showing the report in the terminal.");
-    }
-    #[cfg(not(feature = "browser"))]
-    let _ = use_browser;
-
-    print_report(ExitCode::SUCCESS, |out| match &run {
-        Run::Local(sources) => plain::render_local(out, sources),
-        Run::Selected { report, demo } => plain::render(out, report, *demo),
-    })
 }
 
 fn inspect_package(directory: &Path, verbose: bool, json: bool) -> ExitCode {

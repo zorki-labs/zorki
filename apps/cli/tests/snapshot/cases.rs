@@ -559,7 +559,7 @@ fn gates_and_invalid_arguments_leave_state_untouched() {
         .unwrap();
     assert!(failure(inside).contains("outside the project"));
     assert!(!f.project.join("state").exists());
-    for args in [&["--cli"][..], &["review"], &["demo", "--cli"]] {
+    for args in [&[][..], &["review"], &["demo"]] {
         let result = f
             .command()
             .env("ZORKI_STATE_DIR", f.project.join("state"))

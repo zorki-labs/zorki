@@ -6,7 +6,7 @@ compact comparison and `sh examples/demo.sh partial` isolates the skipped
 link case. The extended walkthrough still takes an explicit binary path.
 
 ```sh
-cargo build --release --locked --no-default-features --target-dir target/cli -p zorki
+cargo build --release --locked --target-dir target/cli -p zorki
 sh examples/package-changes/demo.sh ./target/cli/release/zorki
 ```
 

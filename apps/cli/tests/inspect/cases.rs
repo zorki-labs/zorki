@@ -102,7 +102,7 @@ fn json_requires_output_consent_and_preserves_partial_status() {
     let second = fixture
         .command()
         .env("CI", "true")
-        .args(["--cli", "--allow-redirected-output", "inspect", "--json"])
+        .args(["--allow-redirected-output", "inspect", "--json"])
         .arg(&fixture.package)
         .output()
         .unwrap();
@@ -153,7 +153,7 @@ fn selected_package_is_invariant_to_paths_and_unrelated_skills() {
         assert!(!initial.contains(marker), "{marker}");
     }
     assert_eq!(
-        report(fixture.inspect(format!("../{SELECTED}"), &["--cli"])),
+        report(fixture.inspect(format!("../{SELECTED}"), &[])),
         initial
     );
     let dot = report(

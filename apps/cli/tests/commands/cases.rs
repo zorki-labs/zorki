@@ -152,7 +152,6 @@ fn retired_and_malformed_invocations_fail_before_consent_and_filesystem_access()
         &["changes", "--unknown=SYNTHETIC_\u{1b}"],
         &["scan"],
         &["diff", "SYNTHETIC_path"],
-        &["--cli", "list", "--cli"],
         &[CONSENT, "review", CONSENT],
     ] {
         let result = f.run_ci(args);
@@ -173,7 +172,6 @@ fn private_commands_gate_in_ci_and_when_redirected() {
     for ci in ["", "true"] {
         for args in [
             &[][..],
-            &["--cli"],
             &["list"],
             &["review"],
             &["review", "--packages"],
@@ -225,7 +223,7 @@ fn summary_counts_empty_and_thirteen_skill_environments_without_reviewing_script
         .set_len(zorki_core::MAX_INPUT_BYTES as u64 + 1)
         .unwrap();
 
-    let summary = report(f.run_ci(&["--cli", CONSENT]));
+    let summary = report(f.run_ci(&[CONSENT]));
     assert_eq!(
         summary,
         include_str!("../fixtures/commands/summary.txt").replace("\r\n", "\n")
@@ -263,18 +261,10 @@ fn scoped_commands_keep_global_flags_independent_of_scope() {
         );
     }
     for command in ["list", "review"] {
-        let selected =
-            report(f.run_ci(&["--cli", CONSENT, command, "--project", "../alternate", "-v"]));
+        let selected = report(f.run_ci(&[CONSENT, command, "--project", "../alternate", "-v"]));
         assert_eq!(
             selected,
-            report(f.run_ci(&[
-                command,
-                "--project",
-                "../alternate",
-                "--verbose",
-                "--cli",
-                CONSENT
-            ]))
+            report(f.run_ci(&[command, "--project", "../alternate", "--verbose", CONSENT]))
         );
         assert!(selected.contains("user-skill"));
         assert!(selected.contains("selected-skill"));
@@ -372,11 +362,11 @@ fn large_comparison_preserves_all_sixteen_change_positions() {
     let f = Environment::new("work");
     f.temp.write(
         "work/before.toml",
-        include_bytes!("../fixtures/browser/before.toml"),
+        include_bytes!("../fixtures/comparison/before.toml"),
     );
     f.temp.write(
         "work/after.toml",
-        include_bytes!("../fixtures/browser/after.toml"),
+        include_bytes!("../fixtures/comparison/after.toml"),
     );
     let output = report(f.run_ci(&["diff", "before.toml", "after.toml"]));
     let (_, changes) = output.split_once("\nChanges (16)\n").unwrap();

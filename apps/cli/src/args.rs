@@ -13,8 +13,7 @@ See what your AI agents can access.
 
 Usage: zorki [OPTIONS] [COMMAND]
 
-Without a command, show a local environment summary in the CLI build.
-The browser build opens the local report on an interactive terminal.
+Without a command, show a local environment summary.
 
 Local environment
   list       Show assistant configurations, Skills and MCP declarations
@@ -32,7 +31,6 @@ Reference and demo
   demo       Show the built-in synthetic comparison
 
 Options
-  --cli                       Use the terminal
   --allow-redirected-output   Allow local identifiers in redirected output or CI
   -h, --help                  Print help
   -V, --version               Print version
@@ -54,9 +52,6 @@ Run 'zorki COMMAND --help' for command options and exit statuses.
     disable_help_subcommand = true
 )]
 pub(crate) struct Args {
-    /// Use the terminal for the report.
-    #[arg(long, global = true)]
-    pub(crate) cli: bool,
     /// Allow local identifiers in redirected output or CI.
     #[arg(long, global = true)]
     pub(crate) allow_redirected_output: bool,
@@ -136,7 +131,7 @@ pub(crate) enum Command {
     },
     /// Analyze a selected assistant configuration.
     #[command(
-        long_about = "Analyze a Codex, Cursor or Claude Code configuration. Known filenames\nand .toml select a format automatically. Use --format for other filenames.\nThe browser build opens an interactive report when available. Use --cli\nfor terminal output. Works in CI and with redirected output.",
+        long_about = "Analyze a Codex, Cursor or Claude Code configuration. Known filenames\nand .toml select a format automatically. Use --format for other filenames.\nWorks in CI and with redirected output.",
         after_help = "Exit status\n  0  Report produced\n  1  Input or output unavailable, or invalid configuration\n  2  Invalid arguments"
     )]
     Scan {
@@ -149,7 +144,7 @@ pub(crate) enum Command {
     },
     /// Compare two selected assistant configurations.
     #[command(
-        long_about = "Compare two configurations of the same format. Known filenames and .toml\nselect a format automatically. Use --format to select a format for both.\nUse 'zorki changes' to compare discovery with a saved local baseline.\nThe browser build opens an interactive report when available. Use --cli\nfor terminal output. Works in CI and with redirected output.",
+        long_about = "Compare two configurations of the same format. Known filenames and .toml\nselect a format automatically. Use --format to select a format for both.\nUse 'zorki changes' to compare discovery with a saved local baseline.\nWorks in CI and with redirected output.",
         after_help = "Exit status\n  0  Report produced, including changes\n  1  Input or output unavailable, or invalid configuration\n  2  Invalid arguments"
     )]
     Diff {
@@ -197,17 +192,13 @@ pub(crate) enum Command {
     },
     /// Show the built-in synthetic comparison.
     #[command(
-        long_about = "Show the built-in synthetic comparison without reading local configuration.\nThe browser build opens an interactive report when available. Use --cli\nfor terminal output. Works in CI and with redirected output.",
+        long_about = "Show the built-in synthetic comparison without reading local configuration.\nWorks in CI and with redirected output.",
         after_help = "Exit status\n  0  Demo produced\n  1  Output unavailable\n  2  Invalid arguments"
     )]
     Demo,
 }
 
 impl Command {
-    pub(crate) fn supports_browser(&self) -> bool {
-        matches!(self, Self::Demo | Self::Scan { .. } | Self::Diff { .. })
-    }
-
     pub(crate) fn requires_output_consent(&self) -> bool {
         match self {
             Self::List { .. }
@@ -227,19 +218,11 @@ pub(crate) fn parse() -> Result<Args, ExitCode> {
 }
 
 fn validate_global_options() -> Result<(), ExitCode> {
-    // Clap propagates globals after parsing each command, so duplicates on
+    // Clap propagates a global after parsing each command, so duplicates on
     // opposite sides of a subcommand can survive its per-command checks.
-    let mut cli = false;
     let mut consent = false;
     for arg in std::env::args_os().skip(1).take_while(|arg| arg != "--") {
-        let seen = if arg == "--cli" {
-            &mut cli
-        } else if arg == "--allow-redirected-output" {
-            &mut consent
-        } else {
-            continue;
-        };
-        if std::mem::replace(seen, true) {
+        if arg == "--allow-redirected-output" && std::mem::replace(&mut consent, true) {
             return Err(argument_error("repeated global option"));
         }
     }

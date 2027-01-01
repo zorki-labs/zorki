@@ -12,7 +12,7 @@ Try a synthetic formatter update from the checkout on macOS or Linux.
 You need Rust 1.91 or later. The first build may download dependencies.
 
 ```sh
-cargo build --release --locked --no-default-features --target-dir target/cli -p zorki
+cargo build --release --locked --target-dir target/cli -p zorki
 sh examples/demo.sh changes
 ```
 
@@ -39,7 +39,7 @@ assistant, MCP server or account. [Browse the runnable examples](examples/README
 With stable Rust 1.91 or later, run from the repository root.
 
 ```sh
-cargo install --locked --path apps/cli --no-default-features
+cargo install --locked --path apps/cli
 zorki --version
 ```
 
@@ -100,12 +100,12 @@ location, keep the license and attribution files with it.
 Compare the bundled synthetic Codex files from the checkout.
 
 ```sh
-./target/cli/release/zorki scan examples/codex/before.toml --cli
-./target/cli/release/zorki diff examples/codex/before.toml examples/codex/after.toml --cli
+./target/cli/release/zorki scan examples/codex/before.toml
+./target/cli/release/zorki diff examples/codex/before.toml examples/codex/after.toml
 ```
 
 The tracker gains one allow-list entry for `issues.update`. The docs server
-stays disabled. If you have an installed binary, `zorki demo --cli` shows
+stays disabled. If you have an installed binary, `zorki demo` shows
 the same comparison using embedded data.
 
 ## Check your own environment
@@ -148,24 +148,6 @@ Skill directories for Codex, Claude Code and Cursor. Reports distinguish
 settings and observed evidence from runtime availability, account
 permissions, Skill selection and execution.
 
-## Browser build
-
-From the checkout, build the embedded interface with npm and a supported
-Node.js version (22.12 or later in the 22.x series, or 24 and later).
-
-```sh
-npm --prefix apps/web ci
-npm --prefix apps/web run build
-cargo build --release --locked --features browser
-./target/release/zorki
-```
-
-In an interactive graphical session, the browser opens Explorer with the
-local MCP report. Use **Open files** for explicit configuration files or
-`./target/release/zorki --cli` for the terminal summary. Press Ctrl+C to
-end the browser session. The embedded interface uses an authenticated local
-connection. See [browser session security](SECURITY.md#browser-session).
-
 ## Privacy
 
 Zorki analyzes local inputs without an external analysis service. Reports
@@ -178,7 +160,7 @@ leave execution, actual permissions and data transfer unknown.
 
 See [Contributing](CONTRIBUTING.md) for development and verification.
 `zorki-core` returns typed evidence and coverage synchronously. The CLI owns
-file access and output. The browser API projects the same core results.
+file access and output.
 
 ## License
 

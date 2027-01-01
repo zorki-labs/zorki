@@ -32,7 +32,7 @@ def tree_stamp(root):
 def inspect_example(run, version):
     require("Usage: zorki" in run("--help").decode(), "Unexpected CLI help.")
     require(run("--version") == f"zorki {version}\n".encode(), "Unexpected CLI version.")
-    require(b"Changes (1)" in run("demo", "--cli"), "Unexpected embedded MCP demo.")
+    require(b"Changes (1)" in run("demo"), "Unexpected embedded MCP demo.")
     require(b"CAP-001" in run("explain", "CAP-001"), "Capability help is unavailable.")
 
     plain = run("inspect", SAMPLE, CONSENT)
