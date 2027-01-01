@@ -274,20 +274,14 @@ def check_build_paths(executable, prefixes):
             raise ValueError("The executable still contains local build paths.")
 
 
-def write_archive(path, work, package, payloads):
-    staged = work / package
-    for directory in DIRECTORIES:
-        (staged / directory).mkdir()
+def write_archive(path, package, payloads):
     fixtures = ROOT / "crates/zorki/tests/fixtures/packages"
     sources = {
         "README.md": ROOT / "tools/distribution/pilot-readme.md",
         "example/report-format/SKILL.md": fixtures / "report-format.md",
         "example/report-format/scripts/format.py": fixtures / "network.txt",
     }
-    payloads.update((file, read_regular(source)) for file, source in sources.items())
-    for file, mode in FILE_MODES.items():
-        (staged / file).write_bytes(payloads[file])
-        (staged / file).chmod(mode)
+    contents = {**payloads, **{file: read_regular(source) for file, source in sources.items()}}
 
     with path.open("wb") as file, gzip.GzipFile(
         filename="", mode="wb", fileobj=file, mtime=0,
@@ -299,9 +293,9 @@ def write_archive(path, work, package, payloads):
                 member.type = entry_type
                 member.mode = mode
                 if member.isfile():
-                    with (work / name).open("rb") as payload:
-                        member.size = os.fstat(payload.fileno()).st_size
-                        archive.addfile(member, payload)
+                    payload = contents[name.removeprefix(f"{package}/")]
+                    member.size = len(payload)
+                    archive.addfile(member, io.BytesIO(payload))
                 else:
                     archive.addfile(member)
 
@@ -423,7 +417,7 @@ def build(requested_target, *, sbom=False):
         payloads = release_notices(metadata, application["id"], target, sysroot / "share/doc/rust")
         payloads[PROJECT_LICENSE] = project_license
         payloads["zorki"] = executable
-        write_archive(archive, work, package, payloads)
+        write_archive(archive, package, payloads)
         data = read_regular(archive)
         sha_file.write_bytes(checksum(archive_name, data))
         verify(archive)

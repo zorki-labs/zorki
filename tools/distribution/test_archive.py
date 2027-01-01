@@ -84,6 +84,21 @@ class ArchiveTests(unittest.TestCase):
     def write_archive(self, **kwargs):
         write_fixture_archive(self.archive, **kwargs)
 
+    def test_native_writer_preserves_the_archive_contract(self):
+        payloads = {
+            "zorki": ELF,
+            pilot.PROJECT_LICENSE: PROJECT_LICENSE_TEXT,
+            pilot.THIRD_PARTY_LICENSES: pilot.license_header(LINUX)
+            + b"Cargo dependency packages: 1\n\n## Rust Standard Library\n",
+            pilot.RUST_COPYRIGHT: pilot.RUST_COPYRIGHT_TITLE,
+        }
+        pilot.write_archive(self.archive, PACKAGE, payloads)
+        original = self.archive.read_bytes()
+        self.sha_file.write_bytes(checksum(self.archive.name, original))
+        self.assertEqual(verify(self.archive, self.destination), ("0.1.0", PACKAGE))
+        pilot.write_archive(self.archive, PACKAGE, payloads)
+        self.assertEqual(self.archive.read_bytes(), original)
+
     def test_native_headers_are_specific_to_the_target(self):
         for target in TARGETS.values():
             for actual, header in HEADERS.items():
