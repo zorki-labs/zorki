@@ -91,6 +91,7 @@ and only `zorki` is executable.
 mkdir zorki-pilot &&
   tar -xzf "$archive" -C zorki-pilot &&
   cd "zorki-pilot/$package" &&
+  ./zorki demo &&
   ./zorki inspect ./example/report-format
 ```
 

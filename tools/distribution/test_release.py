@@ -396,8 +396,13 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("system glibc 2.34 or later", formula)
         self.assertIn("unsetenv_others: true", formula)
         test = formula.split("  test do\n", 1)[1].split("\n  end", 1)[0]
+        self.assertIn('Utils.safe_popen_read(cli, "--version")', test)
+        self.assertIn('Utils.safe_popen_read(cli, "demo")', test)
+        self.assertIn('assert_match "ZORKI | Built-in Skill demo", demo', test)
         self.assertIn('(pkgshare/"example/report-format").realpath', test)
+        self.assertIn('Utils.safe_popen_read(cli, "inspect", example, "--allow-redirected-output")', test)
         for marker in ("CAP-001", "scripts/format.py:2", "Coverage: Complete"):
+            self.assertIn(f'assert_match "{marker}", demo', test)
             self.assertIn(f'assert_match "{marker}", report', test)
 
     def test_homebrew_rejects_an_unresolved_template_placeholder(self):

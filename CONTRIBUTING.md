@@ -435,8 +435,9 @@ Test against the published assets before merging the formula in the tap.
 Both install paths include license notices and the synthetic formatter. The
 macOS formula collects notices from the exact Cargo dependencies and Rust
 compiler used for the build. The installed README explains how to resolve the
-example path. After installation, Zorki runs offline. `brew test` checks
-`CAP-001`, `scripts/format.py:2` and complete coverage.
+example path. After installation, Zorki runs offline. `brew test` checks the
+version and verifies `CAP-001`, `scripts/format.py:2` and complete coverage in
+both `zorki demo` and a separate inspection of the packaged example.
 [Homebrew tap guide](https://docs.brew.sh/How-to-Create-and-Maintain-a-Tap)
 
 ## Privacy review

@@ -27,7 +27,7 @@ For a downstream merge request job, see the [GitLab CI pilot](gitlab-ci/README.m
 | [What did script analysis add?](#what-did-script-analysis-add) | `sh examples/demo.sh network` | `review`, `review --packages` |
 | [Do the user and project copies agree?](#do-the-user-and-project-copies-agree) | `sh examples/demo.sh copies` | `review` |
 | [What can I find with zero MCP servers?](#what-can-i-find-with-zero-mcp-servers) | `sh examples/demo.sh inventory` | `list -v` |
-| [Which MCP tool appeared in the allow list?](#which-mcp-tool-appeared-in-the-allow-list) | `sh examples/demo.sh mcp` | `demo` |
+| [Which MCP tool appeared in the allow list?](#which-mcp-tool-appeared-in-the-allow-list) | `sh examples/demo.sh mcp` | `demo mcp` |
 | [How do I consume the report in a tool?](#how-do-i-consume-the-report-in-a-tool) | `sh examples/demo.sh json` | `inspect DIR --json --allow-redirected-output` |
 | [What does an ID mean?](#what-does-an-id-mean) | `sh examples/demo.sh explain` | `explain CAP-001`, `explain SKL-003` |
 
@@ -105,7 +105,7 @@ establishes authorship nor verifies the installed files.
 
 ## Which MCP tool appeared in the allow list?
 
-The embedded demo shows `Changes (1)` and
+`zorki demo mcp` shows `Changes (1)` and
 `+ "issues.update" | added to the allow list` for `tracker`. The `docs`
 server stays disabled. Compare the same [Codex inputs](codex/README.md)
 directly from the checkout.

@@ -1,0 +1,21 @@
+Try a demo with built-in synthetic data.
+Run 'zorki demo' to inspect a local report formatter.
+Run 'zorki demo mcp' to compare two MCP configurations.
+Both work offline, in CI and with redirected output.
+
+Usage: zorki demo [OPTIONS] [COMMAND]
+
+Commands:
+  mcp  Compare two built-in synthetic MCP configurations
+
+Options:
+      --allow-redirected-output
+          Allow local identifiers in redirected output or CI
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Exit status
+  0  Demo produced
+  1  Output unavailable
+  2  Invalid arguments

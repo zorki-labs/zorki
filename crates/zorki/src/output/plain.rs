@@ -4,7 +4,7 @@ use std::io::{self, Write};
 pub(crate) mod environment;
 pub(crate) mod explain;
 mod inspect;
-pub(crate) use inspect::render_inspect;
+pub(crate) use inspect::{render_inspect, render_skill_demo};
 mod inventory;
 mod package_review;
 pub(crate) use inventory::{render_inventory, render_summary};

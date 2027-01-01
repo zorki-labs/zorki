@@ -13,6 +13,36 @@ use super::package_review::{
 };
 use super::review::capability_label;
 
+pub(crate) fn render_skill_demo(out: &mut impl Write, inspection: &Inspection) -> io::Result<()> {
+    let review = inspection.review();
+    let findings = review.findings().len();
+    writeln!(out, "ZORKI | Built-in Skill demo")?;
+    wrapped(
+        out,
+        "  ",
+        &format!(
+            "{} promises to format a report locally.",
+            safe_text(inspection.name())
+        ),
+    )?;
+    render_capabilities(out, inspection)?;
+    writeln!(out, "\n  Coverage: {}", coverage_label(review.coverage()))?;
+    writeln!(
+        out,
+        "  {findings} security {}",
+        plural(findings, "finding", "findings")
+    )?;
+    writeln!(
+        out,
+        "\n  Static inspection only. The sample script was never run."
+    )?;
+    writeln!(
+        out,
+        "  Intent and data transfer remain unknown. Skill safety is unverified."
+    )?;
+    writeln!(out, "  Try your own Skill with zorki inspect path/to/skill")
+}
+
 pub(crate) fn render_inspect(
     out: &mut impl Write,
     inspection: &Inspection,
@@ -23,7 +53,6 @@ pub(crate) fn render_inspect(
     let bodies = review.bodies_reviewed();
     let scripts = summary.inspected;
     let findings = review.findings().len();
-    let coverage = review.coverage();
     writeln!(out, "ZORKI | Inspect")?;
     wrapped(
         out,
@@ -72,32 +101,8 @@ pub(crate) fn render_inspect(
         }
     }
 
-    let package = inspection.package();
-    let sources = package.matched_capabilities();
-    if sources.len() == 0 && coverage == Coverage::Complete {
-        writeln!(
-            out,
-            "\n  No supported operations recognized in the checked inputs."
-        )?;
-    }
-    for sources in sources {
-        let capability = sources.capability;
-        writeln!(
-            out,
-            "\n  {}  {}",
-            capability.id(),
-            capability_label(capability)
-        )?;
-        render_sources(out, &sources)?;
-        wrapped(out, "    ", capability_check(capability))?;
-    }
-
-    let coverage = match coverage {
-        Coverage::Complete => "Complete",
-        Coverage::Limited => LIMITED,
-        Coverage::Partial => "Partial",
-    };
-    writeln!(out, "\n  Coverage: {coverage}")?;
+    render_capabilities(out, inspection)?;
+    writeln!(out, "\n  Coverage: {}", coverage_label(review.coverage()))?;
     if review.body_coverage() == BodyCoverage::Reviewed {
         writeln!(out, "    SKILL.md · Body reviewed")?;
     } else {
@@ -118,6 +123,7 @@ pub(crate) fn render_inspect(
         wrapped(out, "    ", &format!("SKILL.md · {warning}"))?;
     }
     render_coverage_counts(out, summary)?;
+    let package = inspection.package();
     match package.files() {
         PackageFiles::Listed(scripts) => {
             for script in scripts {
@@ -148,6 +154,36 @@ pub(crate) fn render_inspect(
         "  ",
         "Static observations for manual review. Execution and data transfer remain unknown.",
     )
+}
+
+fn render_capabilities(out: &mut impl Write, inspection: &Inspection) -> io::Result<()> {
+    let sources = inspection.package().matched_capabilities();
+    if sources.len() == 0 && inspection.review().coverage() == Coverage::Complete {
+        writeln!(
+            out,
+            "\n  No supported operations recognized in the checked inputs."
+        )?;
+    }
+    for sources in sources {
+        let capability = sources.capability;
+        writeln!(
+            out,
+            "\n  {}  {}",
+            capability.id(),
+            capability_label(capability)
+        )?;
+        render_sources(out, &sources)?;
+        wrapped(out, "    ", capability_check(capability))?;
+    }
+    Ok(())
+}
+
+fn coverage_label(coverage: Coverage) -> &'static str {
+    match coverage {
+        Coverage::Complete => "Complete",
+        Coverage::Limited => LIMITED,
+        Coverage::Partial => "Partial",
+    }
 }
 
 /// Names shown before a default report refers to `--verbose`.

@@ -2,7 +2,7 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::path::Path;
 
-use zorki_core::inventory::{InputIssue, Resources, SkillId};
+use zorki_core::inventory::{InputIssue, Resources, Skill, SkillId};
 use zorki_core::skill_review::{Inspection, ReviewBuilder};
 
 use super::outside;
@@ -40,21 +40,25 @@ pub(crate) fn inspect(path: &Path) -> Result<Inspection, InspectError> {
         .map_err(InspectError::Manifest)?;
 
     let mut builder = ReviewBuilder::default();
-    let skill = builder.inspect_skill(
-        SkillId::selected_package(),
-        "Unnamed Skill".into(),
-        Ok(&bytes),
-        Resources {
-            scripts: Err(InputIssue::NotChecked),
-            references: Err(InputIssue::NotChecked),
-            assets: Err(InputIssue::NotChecked),
-        },
-    );
+    let skill = inspect_manifest(&mut builder, &bytes);
     drop(bytes);
     // Keep using the selected handle after reading the manifest.
     let files = ScriptScanner::default().inspect(&directory, &mut budget);
     let outside = outside::collect(&directory, &mut budget);
     Ok(builder.finish_selected(skill, files, outside))
+}
+
+pub(crate) fn inspect_manifest(builder: &mut ReviewBuilder, bytes: &[u8]) -> Skill {
+    builder.inspect_skill(
+        SkillId::selected_package(),
+        "Unnamed Skill".into(),
+        Ok(bytes),
+        Resources {
+            scripts: Err(InputIssue::NotChecked),
+            references: Err(InputIssue::NotChecked),
+            assets: Err(InputIssue::NotChecked),
+        },
+    )
 }
 
 #[cfg(all(test, any(unix, windows)))]

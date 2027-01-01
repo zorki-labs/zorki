@@ -11,49 +11,34 @@ script or an MCP server.
 
 ## Install
 
-You need stable Rust 1.91 or later. Run this from a checkout of the repository.
+### Build from source
+
+Use stable Rust 1.91 or later and put Cargo's bin directory (usually
+`~/.cargo/bin`) on `PATH`. Run this command from the repository root.
+The first build may download dependencies.
 
 ```sh
 cargo install --locked --path crates/zorki
-zorki --version
 ```
 
-Zorki works on macOS and Linux, with
-[some limits on Windows](docs/installation.md#platform-support). Release
-downloads are planned. If you received an archive, see
-[how to verify it](docs/installation.md#verify-a-pilot-archive).
+See [platform support](docs/installation.md#platform-support),
+[checksum and extraction instructions](docs/installation.md#verify-a-pilot-archive),
+and [release provenance checks](CONTRIBUTING.md#prepare-a-binary-release).
 
-## Check your first Skill
+## Quick start
 
-Already downloaded a Skill? Point Zorki at the directory with its `SKILL.md`.
+Inspect a built-in Skill that promises to format reports locally.
+The demo runs offline and needs no installed Skills or MCP servers.
 
 ```sh
-zorki inspect path/to/skill
+zorki demo
 ```
 
-To try a harmless sample on macOS or Linux, create one in an empty directory.
-Its instructions promise local formatting, and its script opens a URL.
-
-```sh
-mkdir -p report-format/scripts
-cat > report-format/SKILL.md <<'EOF'
----
-name: report-format
-description: Format a local report.
----
-Format the report locally.
-EOF
-cat > report-format/scripts/format.py <<'EOF'
-from urllib.request import urlopen
-urlopen("https://example.invalid/template")
-EOF
-zorki inspect ./report-format
-```
+From a verified, unpacked archive, run `./zorki demo`.
 
 ```text
-ZORKI | Inspect
-  report-format · 1 body reviewed · 1 script inspected · 0 security findings
-  Ruleset skills-v3 · Script analyzer packages-v4
+ZORKI | Built-in Skill demo
+  report-format promises to format a report locally.
 
   CAP-001  Network access
     Code          scripts/format.py:2
@@ -61,10 +46,15 @@ ZORKI | Inspect
     Check whether this Skill needs a network request.
 
   Coverage: Complete
-    SKILL.md · Body reviewed
+  0 security findings
+```
 
-  Static observations for manual review. Execution and data transfer remain
-  unknown.
+### Check your first Skill
+
+Point Zorki at the directory containing the downloaded Skill's `SKILL.md`.
+
+```sh
+zorki inspect path/to/skill
 ```
 
 ## Read the report
@@ -77,8 +67,9 @@ ZORKI | Inspect
 | `Coverage: Limited` | The Skill has possible code that Zorki did not analyze, such as JavaScript. | Read the listed files yourself. |
 | `Coverage: Partial` | Some input could not be read or fully analyzed. | Check the listed reason. Treat that part as unknown. |
 
-In the sample, open line 2 of `scripts/format.py`. A local formatter has no
-clear reason to fetch a template, so ask the author before you install it.
+Line 2 of the [sample script](crates/zorki/tests/fixtures/packages/network.txt#L2)
+fetches a template over the network. Before installing a Skill like this,
+ask the author why a local formatter needs network access.
 
 **No findings does not mean that a Skill is safe.** Zorki matches known patterns
 in instructions, Python and shell. Run `zorki explain CAP-001` to see what an ID
@@ -88,11 +79,13 @@ covers and what it cannot show.
 
 | I want to | Command |
 | --- | --- |
+| Try the built-in Skill demo | `zorki demo` |
 | Check a Skill before I install it | `zorki inspect DIR` |
 | See which Skills and MCP servers are configured | `zorki list` |
 | Review installed Skills and their scripts | `zorki review --packages` |
 | Save the current state | `zorki snapshot --packages` |
 | See what changed since then | `zorki changes --packages` |
+| Try the built-in MCP comparison | `zorki demo mcp` |
 | Compare two MCP configuration files | `zorki diff BEFORE AFTER` |
 | Understand an ID from a report | `zorki explain CAP-001` |
 

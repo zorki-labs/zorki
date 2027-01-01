@@ -128,22 +128,17 @@ fn changes_matches_the_user_guide_and_works_in_parallel() {
 }
 
 #[test]
-fn readme_sample_matches_the_formatter_and_its_report() {
+fn readme_excerpt_matches_the_builtin_skill_demo() {
     let readme = include_str!("../../../../README.md");
-    for sample in [
-        include_str!("../fixtures/packages/report-format.md"),
-        include_str!("../fixtures/packages/network.txt"),
-    ] {
-        assert!(
-            readme.contains(&format!("<<'EOF'\n{sample}EOF\n")),
-            "{sample}"
-        );
-    }
-    let report = include_str!("../fixtures/inspect/formatter.txt");
-    assert!(
-        readme.contains(&format!("```text\n{report}```\n")),
-        "{report}"
-    );
+    let (_, sections) = readme.split_once("\n## Install\n").unwrap();
+    let (install, quick_start) = sections.split_once("\n## Quick start\n").unwrap();
+    assert!(install.contains("```sh\ncargo install --locked --path crates/zorki\n```"));
+    let (commands, block) = quick_start.split_once("```text\n").unwrap();
+    assert!(commands.contains("```sh\nzorki demo\n```"));
+    let (excerpt, _) = block.split_once("\n```").unwrap();
+    assert!(excerpt.starts_with("ZORKI | Built-in Skill demo\n"));
+    let output = report(super::zorki().args(["demo"]).output().unwrap());
+    assert!(output.starts_with(&format!("{excerpt}\n")), "{output}");
 }
 
 #[test]

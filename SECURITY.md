@@ -80,8 +80,10 @@ descriptors carry fixed metadata and no collected source values.
 - Require `--allow-redirected-output` before discovery, package inspection or
   baseline access when stdout is redirected or `CI` is nonempty. Consent
   applies to the current invocation and preserves the command's input and
-  write boundaries. Help, version and `explain` use static text. The synthetic
-  `demo` and explicit file commands keep their own input scope.
+  write boundaries. Help, version and `explain` use static text. Both `demo`
+  scenarios analyze only their embedded fixtures in memory and work with
+  redirected output. The Skill demo shares the packaged example's inputs.
+  Explicit file commands keep their own input scope.
 - Select known sources and budget limits before opening candidate paths.
   The discovery plan is invocation-local. Absolute roots and override values
   are used for application control and are excluded from report and baseline

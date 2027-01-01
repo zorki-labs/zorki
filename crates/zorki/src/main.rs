@@ -1,4 +1,5 @@
 mod args;
+mod demo;
 mod discovery;
 mod evidence;
 mod input;
@@ -13,14 +14,11 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use zorki_core::coverage::Coverage;
-use zorki_core::mcp::{Format, Report, Source, SourceRole, diff, scan};
+use zorki_core::mcp::{Format, Report, SourceRole, diff, scan};
 
-use args::{Args, Command};
+use args::{Args, Command, DemoScenario};
 use discovery::{DiscoveryPlan, RequestedEvidence};
 use output::plain;
-
-const DEMO_BEFORE: &[u8] = include_bytes!("../../../examples/codex/before.toml");
-const DEMO_AFTER: &[u8] = include_bytes!("../../../examples/codex/after.toml");
 
 fn main() -> ExitCode {
     let args = match args::parse() {
@@ -115,7 +113,15 @@ fn execute(command: Option<Command>) -> ExitCode {
             scope.user_only,
             packages,
         ),
-        Some(Command::Demo) => render_selected(demo_report(), true),
+        Some(Command::Demo { scenario: None }) => {
+            let inspection = demo::skill_report();
+            print_report(ExitCode::SUCCESS, |out| {
+                plain::render_skill_demo(out, &inspection)
+            })
+        }
+        Some(Command::Demo {
+            scenario: Some(DemoScenario::Mcp),
+        }) => render_selected(demo::mcp_report(), true),
         Some(Command::Scan { file, format }) => render_selected(scan_file(&file, format), false),
         Some(Command::Diff {
             before,
@@ -123,14 +129,6 @@ fn execute(command: Option<Command>) -> ExitCode {
             format,
         }) => render_selected(diff_files(&before, &after, format), false),
     }
-}
-
-fn demo_report() -> Result<Report, String> {
-    diff(
-        Source::new(Format::CodexToml, "before.toml", DEMO_BEFORE),
-        Source::new(Format::CodexToml, "after.toml", DEMO_AFTER),
-    )
-    .map_err(|error| error.to_string())
 }
 
 fn scan_file(path: &Path, format: Option<Format>) -> Result<Report, String> {

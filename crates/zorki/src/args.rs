@@ -28,7 +28,7 @@ Selected inputs
 
 Reference and demo
   explain    Explain a security rule or capability
-  demo       Show the built-in synthetic comparison
+  demo       Try the built-in Skill or MCP demo
 
 Options
   --allow-redirected-output   Allow local identifiers in redirected output or CI
@@ -36,12 +36,17 @@ Options
   -V, --version               Print version
 
 Examples
+  zorki demo
+  zorki demo mcp
   zorki review --packages -v
   zorki inspect ./report-format
   zorki explain CAP-001
 
 Run 'zorki COMMAND --help' for command options and exit statuses.
 ";
+
+const DEMO_EXIT_STATUS: &str =
+    "Exit status\n  0  Demo produced\n  1  Output unavailable\n  2  Invalid arguments";
 
 #[derive(Parser)]
 #[command(
@@ -190,12 +195,26 @@ pub(crate) enum Command {
         #[command(flatten)]
         detail: Detail,
     },
-    /// Show the built-in synthetic comparison.
+    /// Try the built-in Skill or MCP demo.
     #[command(
-        long_about = "Show the built-in synthetic comparison without reading local configuration.\nWorks in CI and with redirected output.",
-        after_help = "Exit status\n  0  Demo produced\n  1  Output unavailable\n  2  Invalid arguments"
+        disable_help_subcommand = true,
+        long_about = "Try a demo with built-in synthetic data.\nRun 'zorki demo' to inspect a local report formatter.\nRun 'zorki demo mcp' to compare two MCP configurations.\nBoth work offline, in CI and with redirected output.",
+        after_help = DEMO_EXIT_STATUS
     )]
-    Demo,
+    Demo {
+        #[command(subcommand)]
+        scenario: Option<DemoScenario>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum DemoScenario {
+    /// Compare two built-in synthetic MCP configurations.
+    #[command(
+        long_about = "Compare two built-in synthetic MCP configurations.\nWorks offline, in CI and with redirected output.",
+        after_help = DEMO_EXIT_STATUS
+    )]
+    Mcp,
 }
 
 impl Command {
@@ -206,7 +225,9 @@ impl Command {
             | Self::Inspect { .. }
             | Self::Snapshot { .. }
             | Self::Changes { .. } => true,
-            Self::Explain { .. } | Self::Scan { .. } | Self::Diff { .. } | Self::Demo => false,
+            Self::Explain { .. } | Self::Scan { .. } | Self::Diff { .. } | Self::Demo { .. } => {
+                false
+            }
         }
     }
 }

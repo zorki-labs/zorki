@@ -32,14 +32,19 @@ def tree_stamp(root):
 def inspect_example(run, version):
     require("Usage: zorki" in run("--help").decode(), "Unexpected CLI help.")
     require(run("--version") == f"zorki {version}\n".encode(), "Unexpected CLI version.")
-    require(b"Changes (1)" in run("demo"), "Unexpected embedded MCP demo.")
+    mcp = run("demo", "mcp")
+    require(b"Changes (1)" in mcp and b'"issues.update" | added to the allow list' in mcp,
+            "Unexpected embedded MCP demo.")
     require(b"CAP-001" in run("explain", "CAP-001"), "Capability help is unavailable.")
 
+    demo = run("demo")
+    require(demo.startswith(b"ZORKI | Built-in Skill demo\n"), "Unexpected embedded Skill demo.")
     plain = run("inspect", SAMPLE, CONSENT)
     for marker in (
-        b"0 security findings", b"CAP-001", b"scripts/format.py:2",
+        b"report-format", b"0 security findings", b"CAP-001", b"scripts/format.py:2",
         b"No matching direct instruction detected", b"Coverage: Complete",
     ):
+        require(marker in demo, f"Missing built-in Skill demo evidence: {marker!r}.")
         require(marker in plain, f"Missing plain report evidence: {marker!r}.")
 
     raw = run("inspect", SAMPLE, "--json", CONSENT)

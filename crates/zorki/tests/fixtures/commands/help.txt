@@ -17,7 +17,7 @@ Selected inputs
 
 Reference and demo
   explain    Explain a security rule or capability
-  demo       Show the built-in synthetic comparison
+  demo       Try the built-in Skill or MCP demo
 
 Options
   --allow-redirected-output   Allow local identifiers in redirected output or CI
@@ -25,6 +25,8 @@ Options
   -V, --version               Print version
 
 Examples
+  zorki demo
+  zorki demo mcp
   zorki review --packages -v
   zorki inspect ./report-format
   zorki explain CAP-001

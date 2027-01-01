@@ -1,6 +1,6 @@
 # User guide
 
-Start with [your first Skill](../README.md#check-your-first-skill) if you have
+Start with the [Quick start](../README.md#quick-start) if you have
 not run Zorki yet. Every command is read-only, except `snapshot`, which writes
 its own private baseline. Add `-v` to `inspect`, `list`, `review` or `changes`
 for more detail. Run `zorki COMMAND --help` for all options.
@@ -22,6 +22,10 @@ zorki inspect path/to/skill
    that Zorki did not find in the instructions.
 4. Ask the author about anything you cannot explain, or do not install the
    Skill.
+
+Run `zorki demo` to see these checks on a built-in formatter with no local
+inputs. To try the same inspection on files, run the
+[synthetic Skill example](../examples/README.md#what-can-a-skill-do-before-i-install-it).
 
 ## Review what is already installed
 
@@ -98,7 +102,7 @@ zorki diff before.toml after.toml
 
 Zorki recognizes `.toml`, `mcp.json` and `.claude.json`. For another file name,
 add `--format codex`, `--format cursor` or `--format claude-code`. Run
-`zorki demo` to see a comparison with built-in data. The report describes
+`zorki demo mcp` to see a comparison with built-in data. The report describes
 declared settings. It does not contact a server or check your permissions.
 
 ## Identifiers

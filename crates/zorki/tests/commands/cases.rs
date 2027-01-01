@@ -1,4 +1,8 @@
 use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, SystemTime};
 
 use unicode_width::UnicodeWidthStr;
 use zorki_core::evidence::Capability;
@@ -52,6 +56,156 @@ fn help_groups_the_available_commands_and_works_in_ci() {
     assert_eq!(version, report(f.run_ci(&["--version"])));
     assert_width(&help);
     assert!(!f.state.exists());
+}
+
+#[test]
+fn demo_help_and_invalid_arguments_are_explicit() {
+    let f = Environment::new("work");
+    let help = report(f.run_ci(&["demo", "--help"]));
+    assert_eq!(
+        help,
+        include_str!("../fixtures/commands/demo-help.txt").replace("\r\n", "\n")
+    );
+    let mcp_help = report(f.run_ci(&["demo", "mcp", "--help"]));
+    assert!(mcp_help.contains("built-in synthetic MCP configurations"));
+    assert!(mcp_help.contains("Exit status"));
+    assert_width(&mcp_help);
+    for args in [
+        &["demo", "SYNTHETIC_UNKNOWN"][..],
+        &["demo", "mcp", "SYNTHETIC_EXTRA"],
+        &["demo", "--json"],
+    ] {
+        let output = f.run_ci(args);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(!failure(output).contains("SYNTHETIC_"));
+    }
+}
+
+#[test]
+fn skill_demo_matches_the_selected_formatter_evidence() {
+    let f = Environment::new("work");
+    f.manifest("work/report-format", MANIFEST);
+    f.script("work/report-format", "format.py", NETWORK);
+    let demo = report(f.run_ci(&["demo"]));
+    let inspect = report(f.run(&["inspect", "report-format"]));
+    for evidence in [
+        "report-format",
+        "CAP-001  Network access",
+        "Code          scripts/format.py:2",
+        "Instructions  No matching direct instruction detected",
+        "Coverage: Complete",
+        "0 security findings",
+    ] {
+        assert!(inspect.contains(evidence), "{inspect}");
+        assert!(demo.contains(evidence), "{demo}");
+    }
+    assert_width(&demo);
+    assert!(demo.lines().count() <= 24, "{demo}");
+}
+
+#[test]
+fn copied_binary_runs_both_demos_without_discovery_or_state_changes() {
+    let f = Environment::new("outside project");
+    let home = f.write(
+        "home/.codex/config.toml",
+        b"[mcp_servers.SYNTHETIC_HOME]\ncommand = 'marker'\n",
+    );
+    let project = f.manifest(
+        "outside project/.agents/skills/synthetic-project-marker",
+        b"---\nname: synthetic-project-marker\ndescription: Check a sample.\n---\nReview the synthetic example.\n",
+    );
+    let state = f.write("state/keep.json", b"synthetic state\n");
+    let temporary = f.temp.0.join("tmp");
+    fs::create_dir(&temporary).unwrap();
+    let binary = f
+        .project
+        .join(format!("zorki{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(env!("CARGO_BIN_EXE_zorki"), &binary).unwrap();
+
+    let run = |args: &[&str]| {
+        let mut command = Command::new(&binary);
+        command
+            .current_dir(&f.project)
+            .env("HOME", &f.home)
+            .env("USERPROFILE", &f.home)
+            .env_remove("CODEX_HOME")
+            .env("ZORKI_STATE_DIR", &f.state)
+            .env("TMPDIR", &temporary)
+            .env("TEMP", &temporary)
+            .env("TMP", &temporary)
+            .env("PATH", "")
+            .env("CI", "true")
+            .args(args);
+        // A concurrent fork can briefly inherit the copy's writable descriptor.
+        for _ in 0..10 {
+            match command.output() {
+                Err(error) if error.kind() == ErrorKind::ExecutableFileBusy => {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                output => return output.unwrap(),
+            }
+        }
+        command.output().unwrap()
+    };
+
+    let before = tree_stamp(&f.temp.0);
+    let markers = [&home, &project, &state];
+    let contents = markers.map(|path| fs::read(path).unwrap());
+    let inventory = report(run(&["list", CONSENT]));
+    assert!(inventory.contains("SYNTHETIC_HOME"), "{inventory}");
+    assert!(
+        inventory.contains("synthetic-project-marker"),
+        "{inventory}"
+    );
+    for (args, evidence) in [
+        (&["demo"][..], "CAP-001  Network access"),
+        (&["demo", "mcp"], "Changes (1)"),
+    ] {
+        let output = report(run(args));
+        assert!(output.contains(evidence), "{output}");
+        assert!(!output.contains("SYNTHETIC_"));
+        assert!(!output.contains("synthetic-project-marker"));
+        assert!(!output.contains(f.temp.0.to_str().unwrap()));
+        assert_eq!(output, report(run(args)));
+    }
+    for args in [&[][..], &["inspect", "missing"]] {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(failure(output).contains(CONSENT));
+    }
+    assert_eq!(tree_stamp(&f.temp.0), before);
+    assert_eq!(markers.map(|path| fs::read(path).unwrap()), contents);
+}
+
+fn tree_stamp(directory: &Path) -> Vec<(PathBuf, u64, SystemTime)> {
+    let mut stamp = Vec::new();
+    for entry in fs::read_dir(directory).unwrap() {
+        let entry = entry.unwrap();
+        let metadata = entry.metadata().unwrap();
+        let path = entry.path();
+        if metadata.is_dir() {
+            stamp.extend(tree_stamp(&path));
+        }
+        stamp.push((path, metadata.len(), metadata.modified().unwrap()));
+    }
+    stamp.sort_unstable();
+    stamp
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn both_demos_report_an_output_failure() {
+    for args in [&["demo"][..], &["demo", "mcp"]] {
+        let stdout = std::process::Stdio::from(
+            fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .unwrap(),
+        );
+        let output = super::zorki().args(args).stdout(stdout).output().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(failure(output).contains("could not write report"));
+    }
 }
 
 #[test]
@@ -313,7 +467,8 @@ fn selected_commands_accept_spaces_and_a_double_dash_in_ci() {
             ],
             "server enabled",
         ),
-        (&["demo"], "built-in demo"),
+        (&["demo"], "Built-in Skill demo"),
+        (&["demo", "mcp"], "built-in demo"),
     ] {
         let output = report(f.run_ci(args));
         assert!(output.contains(marker), "{output}");

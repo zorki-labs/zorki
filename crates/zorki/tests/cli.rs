@@ -197,6 +197,7 @@ fn manual_commands_and_demo_do_not_add_discovered_sources() {
     let after = example("after.toml");
     for result in [
         temp.zorki().args(["demo"]).output(),
+        temp.zorki().args(["demo", "mcp"]).output(),
         temp.zorki().arg("scan").arg(&after).output(),
         temp.zorki().arg("diff").args([before, after]).output(),
     ] {
@@ -255,12 +256,13 @@ fn example(name: &str) -> PathBuf {
 }
 
 #[test]
-fn embedded_demo_marks_its_sources() {
-    let result = zorki().args(["demo"]).output().unwrap();
+fn embedded_mcp_demo_marks_its_sources() {
+    let result = zorki().args(["demo", "mcp"]).output().unwrap();
     assert!(result.status.success());
     assert!(result.stderr.is_empty());
     let stdout = String::from_utf8(result.stdout).unwrap();
     assert!(stdout.starts_with("ZORKI | built-in demo"));
+    assert!(stdout.contains("mcp_servers.docs [disabled"));
     assert!(stdout.contains("Changes (1)"));
     assert!(stdout.contains("+ \"issues.update\" | added to the allow list"));
 }
