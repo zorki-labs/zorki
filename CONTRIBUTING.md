@@ -7,6 +7,10 @@ Keep core analysis synchronous and deterministic. Keep filesystem access,
 platform integration and rendering in the application. Review public Rust
 API changes against the [API reference](#core-public-api).
 
+The [CI workflow](.github/workflows/ci.yml) checks formatting, runs Clippy
+and workspace tests, and builds in release mode on Linux, macOS, and Windows.
+It runs on pushes to `main` and pull requests targeting `main`.
+
 Run from the repository root.
 
 ```sh
