@@ -143,6 +143,8 @@ def stage_target(source, assets, version, target, validator):
         raise ValueError(f"The SBOM for {target} lacks the zorki-core component.")
     if any(component.get("version") != version for component in core_components):
         raise ValueError(f"The SBOM for {target} must record zorki-core version {version}.")
+    if len(core_components) != 1:
+        raise ValueError(f"The SBOM for {target} must record zorki-core exactly once.")
     (assets / sbom_name).write_bytes(sbom)
 
 

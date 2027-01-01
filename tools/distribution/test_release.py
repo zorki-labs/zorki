@@ -245,6 +245,15 @@ class ReleaseTests(unittest.TestCase):
                     self.assemble()
                 self.assertFalse(self.output.exists())
 
+    def test_assembly_rejects_duplicate_core_components(self):
+        document = json.loads(self.sbom.read_bytes())
+        document["components"].append({**document["components"][0], "bom-ref": "duplicate-core"})
+        self.assertTrue(self.validator.is_valid(document))
+        self.sbom.write_text(json.dumps(document))
+        with self.assertRaisesRegex(ValueError, "must record zorki-core exactly once"):
+            self.assemble()
+        self.assertFalse(self.output.exists())
+
     def test_assembly_rejects_ambiguous_sbom_keys(self):
         original = self.sbom.read_bytes()
         self.sbom.write_bytes(original.replace(b'"components":', b'"components": [], "components":'))

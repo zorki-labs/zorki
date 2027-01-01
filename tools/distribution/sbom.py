@@ -4,10 +4,13 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 from urllib.parse import quote
 from urllib.request import urlopen
 
+from archive import read_regular, release_metadata
+from assets import BINARY_TARGETS
 from notices import release_dependencies
 
 
@@ -113,11 +116,49 @@ def render_sbom(metadata, application, target, digest):
     return (json.dumps(document, indent=2) + "\n").encode("utf-8")
 
 
+def inventory_identity(item):
+    fields = ("type", "name", "version", "purl")
+    if not isinstance(item, dict) or any(
+        field in item and not isinstance(item[field], str) for field in fields
+    ):
+        raise ValueError("The SBOM contains an invalid component identity.")
+    return tuple(item.get(field) for field in fields)
+
+
+def verify_inventory(document, metadata, application, target):
+    if not isinstance(document, dict) or not isinstance(document.get("components"), list):
+        raise ValueError("The SBOM has no Cargo component inventory.")
+    expected_target = {"name": "zorki:rust-target", "value": target}
+    if document.get("metadata", {}).get("properties") != [expected_target]:
+        raise ValueError("The SBOM does not describe the selected Rust target.")
+    dependencies = release_dependencies(metadata, application["id"], include_workspace=True)
+    expected = [inventory_identity(component(package)) for package in dependencies]
+    core = [identity for identity in expected if identity[1] == "zorki-core"]
+    if core != [("library", "zorki-core", application["version"], None)]:
+        raise ValueError("The locked graph must include exactly one matching workspace core.")
+    observed = [inventory_identity(item) for item in document["components"]]
+    if len(set(expected)) != len(expected) or len(set(observed)) != len(observed):
+        raise ValueError("The Cargo inventory contains duplicate or indistinguishable components.")
+    if set(expected) != set(observed):
+        raise ValueError("The SBOM inventory does not match the locked normal Cargo dependencies.")
+
+
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Cache the pinned CycloneDX 1.6 schemas.")
-    parser.add_argument("--fetch-schemas", type=Path, required=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--fetch-schemas", type=Path)
+    mode.add_argument("--verify-inventory", type=Path)
+    parser.add_argument("--target", choices=BINARY_TARGETS, help="Linux Rust target for locked inventory verification.")
     args = parser.parse_args()
     try:
-        fetch_schemas(args.fetch_schemas)
-    except (OSError, ValueError) as error:
+        if args.fetch_schemas is not None:
+            fetch_schemas(args.fetch_schemas)
+        else:
+            if args.target is None:
+                parser.error("--verify-inventory requires --target")
+            metadata, application = release_metadata(args.target)
+            verify_inventory(decode_sbom(read_regular(args.verify_inventory, SBOM_LIMIT)),
+                             metadata, application, args.target)
+            print(f"Verified the locked normal Cargo inventory for {args.target}.")
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError) as error:
         parser.exit(1, f"zorki SBOM: {error}\n")

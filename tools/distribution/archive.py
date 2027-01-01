@@ -422,11 +422,11 @@ def build(requested_target, *, sbom=False):
         sha_file.write_bytes(checksum(archive_name, data))
         verify(archive)
         if sbom:
-            from sbom import render_sbom
+            from sbom import SBOM_LIMIT, decode_sbom, render_sbom, verify_inventory
 
-            (pair / f"{package}.cdx.json").write_bytes(
-                render_sbom(metadata, application, target, hashlib.sha256(data).hexdigest()),
-            )
+            inventory = pair / f"{package}.cdx.json"
+            inventory.write_bytes(render_sbom(metadata, application, target, hashlib.sha256(data).hexdigest()))
+            verify_inventory(decode_sbom(read_regular(inventory, SBOM_LIMIT)), metadata, application, target)
         published = publish_pair(output, work, package, pair)
     return ArchivePaths(
         published / archive_name,
