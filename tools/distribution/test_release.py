@@ -20,6 +20,41 @@ from source import BUILD_INPUTS, export_source, verify_source
 from test_archive import HEADERS, LINUX, write_fixture_archive
 
 
+SYNTHETIC_CARGO_FILES = {
+    "Cargo.toml": b"""[workspace]
+members = ["crates/zorki", "crates/zorki-core"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+""",
+    "crates/zorki/Cargo.toml": b"""[package]
+name = "zorki"
+version.workspace = true
+edition = "2021"
+
+[dependencies]
+zorki-core = { path = "../zorki-core" }
+""",
+    "crates/zorki-core/Cargo.toml": b"""[package]
+name = "zorki-core"
+version.workspace = true
+edition = "2021"
+""",
+    "Cargo.lock": b"""version = 4
+
+[[package]]
+name = "zorki"
+version = "0.1.0"
+dependencies = ["zorki-core"]
+
+[[package]]
+name = "zorki-core"
+version = "0.1.0"
+""",
+}
+
+
 def elf_report(target, *versions):
     return "\n".join((
         f"    [Requesting program interpreter: {LINUX_LOADERS[target]}]",
@@ -46,7 +81,10 @@ class ReleaseTests(unittest.TestCase):
         for name in BUILD_INPUTS:
             path = self.repository / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes((ROOT / name).read_bytes())
+            contents = SYNTHETIC_CARGO_FILES.get(name)
+            if contents is None:
+                contents = (ROOT / name).read_bytes()
+            path.write_bytes(contents)
         self.git("add", ".")
         self.commit = self.commit_source()
         self.elf_reports = {

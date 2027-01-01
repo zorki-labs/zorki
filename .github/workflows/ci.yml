@@ -9,10 +9,39 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   RUSTUP_TOOLCHAIN: '1.91.0'
+  PYTHONDONTWRITEBYTECODE: '1'
 
 jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust and actionlint
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update --component rustfmt
+          GOBIN="$RUNNER_TEMP" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.11.19'
+          enable-cache: false
+      - name: Fetch zizmor
+        run: uvx --from zizmor==1.34.0 zizmor --version
+      - name: Check formatting and workflows
+        run: |
+          cargo fmt --all --check
+          "$RUNNER_TEMP/actionlint" -color
+          uvx --offline --from zizmor==1.34.0 zizmor --offline --pedantic .github/
+
   checks:
     name: Checks (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
@@ -35,16 +64,117 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Rust
-        run: >-
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
-          --component rustfmt --component clippy
-      - name: Check formatting
-        run: cargo fmt --all --check
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update --component clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Fetch locked dependencies
         run: cargo fetch --locked
       - name: Check Clippy
         run: cargo clippy --locked --offline --workspace --all-targets -- -D warnings
       - name: Test the workspace
         run: cargo test --locked --offline --workspace
-      - name: Build in release mode
-        run: cargo build --locked --offline --workspace --release
+
+  integration:
+    name: Integration
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust and its license notices
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update --component rust-docs
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.11.19'
+          enable-cache: false
+      - name: Fetch locked dependencies, validators and schemas
+        run: |
+          cargo fetch --locked
+          uv run --python 3.13 --script crates/zorki/tests/inspect_json_schema.py --help
+          uv run --python 3.13 --script examples/gitlab-ci/check.py --help
+          uv run --no-project --python 3.13 --with-requirements integrations/ci/requirements.txt python --version
+          python3 tools/distribution/sbom.py --fetch-schemas "$RUNNER_TEMP/cyclonedx-1.6"
+      - name: Test the packaging and release tools
+        run: |
+          python3 tools/distribution/test_archive.py
+          export ZORKI_CYCLONEDX_SCHEMA_DIR="$RUNNER_TEMP/cyclonedx-1.6"
+          uv run --offline --no-project --python 3.13 --with-requirements integrations/ci/requirements.txt \
+            python tools/distribution/test_release.py
+      - name: Build and verify the native archive
+        run: |
+          python3 tools/distribution/archive.py build > "$RUNNER_TEMP/zorki-archive-paths"
+          archive=$(head -n 1 "$RUNNER_TEMP/zorki-archive-paths")
+          sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- \
+            /usr/bin/python3 tools/distribution/check.py "$archive"
+          python3 tools/distribution/archive.py verify "$archive" --extract-to "$RUNNER_TEMP/zorki-extracted"
+      - name: Check JSON v1 and the GitLab pilot
+        run: |
+          archive=$(head -n 1 "$RUNNER_TEMP/zorki-archive-paths")
+          uv run --offline --python 3.13 --script crates/zorki/tests/inspect_json_schema.py \
+            --cli "$RUNNER_TEMP/zorki-extracted/$(basename "$archive" .tar.gz)/zorki"
+          uv run --offline --python 3.13 --script examples/gitlab-ci/check.py --archive "$archive"
+
+  detection-quality:
+    name: Detection quality
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - name: Fetch locked dependencies
+        run: cargo fetch --locked
+      - name: Run the frozen detection benchmark
+        run: python3 tools/ci/detection_quality.py --summary "$GITHUB_STEP_SUMMARY"
+
+  dependencies:
+    name: Dependencies
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust and fetch the locked graph
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          cargo fetch --locked
+      - name: Install pinned cargo-deny
+        run: |
+          release=cargo-deny-0.22.3-x86_64-unknown-linux-musl
+          curl --fail --silent --show-error --location \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/$release.tar.gz" \
+            --output "$RUNNER_TEMP/$release.tar.gz"
+          printf '%s  %s\n' f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c \
+            "$RUNNER_TEMP/$release.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$release.tar.gz" -C "$RUNNER_TEMP" --strip-components=1 "$release/cargo-deny"
+      - name: Download the RustSec advisory database
+        run: |
+          if ! "$RUNNER_TEMP/cargo-deny" fetch db; then
+            echo 'RustSec advisory database unavailable.' >&2
+            exit 1
+          fi
+      - name: Check the locked graph against the local advisory database
+        run: '"$RUNNER_TEMP/cargo-deny" --locked --offline check advisories sources'
+
+  all-checks-passed:
+    name: All checks passed
+    if: always()
+    needs: [lint, checks, integration, detection-quality, dependencies]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every result to succeed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$NEEDS"

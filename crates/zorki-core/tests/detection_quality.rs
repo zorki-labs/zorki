@@ -169,4 +169,5 @@ fn frozen_synthetic_corpus() {
         )),
         "The benchmark encountered unexpected coverage or a scan failure."
     );
+    contract::assert_capability_signature(&corpus, &first);
 }

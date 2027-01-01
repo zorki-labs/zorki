@@ -7,21 +7,54 @@ Keep core analysis synchronous and deterministic. Keep filesystem access,
 platform integration and rendering in the application. Review public Rust
 API changes against the [API reference](#core-public-api).
 
-The [CI workflow](.github/workflows/ci.yml) checks formatting, runs Clippy
-and workspace tests, and builds in release mode on Linux, macOS, and Windows.
-It runs on pushes to `main` and pull requests targeting `main`.
+## Continuous integration
 
-Run from the repository root.
+The [CI workflow](.github/workflows/ci.yml) runs on pushes to `main` and
+pull requests targeting `main`. Its eight checks cover workflow and Rust
+formatting, three platform checks, integration, detection quality,
+dependencies, and the aggregate `All checks passed`. CI restores Cargo
+caches and saves them only on pushes to `main`. Every job can run with an
+empty cache. The release workflow and the integration archive build use
+fresh build directories.
+
+Run the following sequences from the repository root. CI uses Rust 1.91.0,
+uv 0.11.19 and Python 3.13 for the validators.
+
+### Lint
+
+Install the CI versions of actionlint and zizmor, with Go and uv available.
+If ShellCheck is installed, actionlint also checks embedded shell scripts.
 
 ```sh
-cargo fmt --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo test -p zorki-core
-cargo tree -p zorki-core
+rustup toolchain install 1.91.0 --profile minimal --no-self-update --component rustfmt
+lint_bin=$(mktemp -d)
+GOBIN="$lint_bin" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+uvx --from zizmor==1.34.0 zizmor --version
+cargo +1.91.0 fmt --all --check
+"$lint_bin/actionlint"
+uvx --offline --from zizmor==1.34.0 zizmor --offline --pedantic .github/
+```
+
+### Checks (Linux, macOS, Windows)
+
+Run on each platform. Windows CI runs Clippy and workspace tests in the test
+profile. Release-mode CLI builds run in Linux integration and on the four native
+release targets.
+
+```sh
+export RUSTUP_TOOLCHAIN=1.91.0
+rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update --component clippy
+cargo fetch --locked
+cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+cargo test --locked --offline --workspace
+```
+
+For core changes, also run the library checks.
+
+```sh
+cargo test --locked --offline -p zorki-core
+cargo tree --locked --offline -p zorki-core
 RUSTDOCFLAGS='-D warnings' cargo doc --locked --offline -p zorki-core --no-deps
-cargo test --release --locked --offline -p zorki-core --test detection_quality \
-  -- --ignored --nocapture --test-threads=1
 ```
 
 For a Windows GNU cross-check, install the standard library for that target
@@ -48,29 +81,97 @@ cargo test --locked --offline -p zorki --test cli examples::
 Use `cargo lint-complexity` for an optional review of long or complex
 functions. Clippy flags candidates for splitting by responsibility.
 
-For the CLI inventory release, build into its own target directory.
+### Integration
+
+Use Linux with a Bash shell and permission to create a network namespace
+with `sudo unshare`. The first block prepares the toolchain, locked
+dependencies and pinned schemas.
 
 ```sh
-cargo build --release --locked --target-dir target/cli -p zorki
+export RUSTUP_TOOLCHAIN=1.91.0 PYTHONDONTWRITEBYTECODE=1
+ci_tmp=$(mktemp -d)
+rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update --component rust-docs
+cargo fetch --locked
+uv run --python 3.13 --script crates/zorki/tests/inspect_json_schema.py --help
+uv run --python 3.13 --script examples/gitlab-ci/check.py --help
+uv run --no-project --python 3.13 --with-requirements integrations/ci/requirements.txt python --version
+python3 tools/distribution/sbom.py --fetch-schemas "$ci_tmp/cyclonedx-1.6"
 ```
 
-Validate the actual inspect JSON output and negative cases with the cached
-development validator. Run the command once without `--offline` to prepare
-its dependencies if the cache is empty.
+The second block runs the distribution suites, smoke-tests a fresh
+archive, validates the extracted CLI's JSON v1 output, and exercises the
+[GitLab pilot](examples/gitlab-ci/README.md) with synthetic data.
 
 ```sh
-uv run --offline --python 3.13 --script crates/zorki/tests/inspect_json_schema.py --cli target/cli/release/zorki
+python3 tools/distribution/test_archive.py
+export ZORKI_CYCLONEDX_SCHEMA_DIR="$ci_tmp/cyclonedx-1.6"
+uv run --offline --no-project --python 3.13 --with-requirements integrations/ci/requirements.txt \
+  python tools/distribution/test_release.py
+python3 tools/distribution/archive.py build > "$ci_tmp/archive-paths"
+archive=$(head -n 1 "$ci_tmp/archive-paths")
+sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- \
+  /usr/bin/python3 tools/distribution/check.py "$archive"
+python3 tools/distribution/archive.py verify "$archive" --extract-to "$ci_tmp/zorki-extracted"
+uv run --offline --python 3.13 --script crates/zorki/tests/inspect_json_schema.py \
+  --cli "$ci_tmp/zorki-extracted/$(basename "$archive" .tar.gz)/zorki"
+uv run --offline --python 3.13 --script examples/gitlab-ci/check.py --archive "$archive"
 ```
 
-With the native [pilot archive](#local-pilot-archives) built and Python
-dependencies cached, check the [GitLab pilot](examples/gitlab-ci/README.md)
-using the installed adapter against a temporary synthetic checkout. Use the
-package name for your build.
+### Detection quality
+
+The runner preserves the benchmark's exit status and checks for a complete
+report. The benchmark checks the versioned capability and code/text contract
+after printing its synthetic report. CI appends a passing run's report to the
+job summary. Use the optional `--summary PATH` argument to save the same
+Markdown locally.
 
 ```sh
-package=zorki-0.1.0-aarch64-apple-darwin
-uv run --offline --python 3.13 --script examples/gitlab-ci/check.py \
-  --archive "target/dist/$package/$package.tar.gz"
+export RUSTUP_TOOLCHAIN=1.91.0
+cargo fetch --locked
+python3 tools/ci/detection_quality.py
+```
+
+### Dependencies
+
+Install cargo-deny 0.22.3 from its
+[pinned release](https://github.com/EmbarkStudios/cargo-deny/releases/tag/0.22.3)
+and verify the archive digest for your platform. The Linux x86-64 checksum
+is pinned in [CI](.github/workflows/ci.yml).
+
+```sh
+export RUSTUP_TOOLCHAIN=1.91.0
+cargo fetch --locked
+cargo deny fetch db
+cargo deny --locked --offline check advisories sources
+```
+
+The download step reports an unavailable advisory database. Rerun it once
+the database is reachable. The offline check can block an unrelated pull
+request when RustSec publishes an advisory for a locked version. Inspect
+the dependency path and update the affected dependency in a reviewed change.
+If an exception is necessary, record its advisory ID, justification and
+removal condition in [deny.toml](deny.toml). The check covers known
+vulnerabilities, yanked versions, unapproved sources and RustSec
+`unsound` advisories across the locked graph. It blocks unmaintained
+dependencies when they are direct workspace dependencies. Release license
+notices are collected by [notices.py](tools/distribution/notices.py).
+Dependency checks run during development. Zorki runs offline after installation.
+
+[Dependabot](.github/dependabot.yml) groups weekly Cargo and GitHub Actions
+version updates by ecosystem, with a seven-day cooldown. Security updates
+are exempt from the cooldown. Maintainers review update pull requests before
+merging. [Dependabot cooldown reference](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#cooldown)
+
+### All checks passed
+
+The final check depends directly on every required job. A failure, skip
+or cancellation in any dependency fails the check. To exercise the
+predicate locally, pass a synthetic result and replace `success` with
+`failure`, `skipped` or `cancelled`. An empty object also fails.
+
+```sh
+printf '%s\n' '{"lint":{"result":"success"},"checks":{"result":"success"},"integration":{"result":"success"},"detection-quality":{"result":"success"},"dependencies":{"result":"success"}}' \
+  | jq -e 'length > 0 and all(.[]; .result == "success")'
 ```
 
 Use the release executable and synthetic workloads for performance
@@ -190,9 +291,12 @@ from the commit, and gzip uses a fixed timestamp and an empty original name.
 The formula uses this exact uploaded asset for macOS source builds.
 [GitHub automatic archive stability](https://docs.github.com/en/repositories/working-with-files/using-files/downloading-source-code-archives#stability-of-source-code-archives)
 
-1. For a candidate run, leave **Attest the assets and create a draft for manual
-   publication** unchecked. Review the `release-assets` and `homebrew-formula`
-   artifacts. Record the full source commit SHA from the run summary.
+1. Before dispatching a candidate, confirm that **All checks passed**
+   succeeded on the full candidate SHA on `main`. Carry out this check
+   manually. Leave **Attest the assets and create a draft for manual
+   publication** unchecked for the candidate run. Review the
+   `release-assets` and `homebrew-formula` artifacts and confirm the full
+   source SHA in the run summary.
 2. Select that option and enter the full SHA of the approved candidate in
    `candidate_sha`. The draft run must resolve `main` to that SHA. If `main`
    advanced, run and review a new candidate before preparing a draft.

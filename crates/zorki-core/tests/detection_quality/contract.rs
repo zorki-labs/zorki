@@ -5,7 +5,7 @@ use zorki_core::evidence::ScriptReview;
 use zorki_core::evidence::{ComparisonStatus, Evidence};
 use zorki_core::inventory::{ArtifactIdRef, Inventory};
 use zorki_core::rules::{RULESET, RuleId, rule, rule_catalog};
-use zorki_core::skill_package::ScriptOutcome;
+use zorki_core::skill_package::{ANALYZER, ScriptOutcome};
 use zorki_core::skill_review::ReviewReport;
 
 use super::corpus::{Case, Corpus, Manifest};
@@ -294,4 +294,79 @@ fn signature(corpus: &Corpus) -> String {
         .collect();
     let payload = serde_json::to_vec(&(catalog, cases)).unwrap();
     super::sha256_hex(&payload)
+}
+
+#[test]
+fn versioned_capability_signature_matches_frozen_corpus() {
+    let corpus = super::corpus();
+    let outcomes: Vec<_> = corpus.cases.iter().map(|(case, _)| inspect(case)).collect();
+    assert_capability_signature(&corpus, &outcomes);
+}
+
+pub(super) fn assert_capability_signature(corpus: &Corpus, outcomes: &[Outcome]) {
+    let digest = capability_signature(corpus, outcomes);
+    let pinned = match (RULESET, ANALYZER, corpus.revision.as_str()) {
+        ("skills-v3", "packages-v4", "synthetic-v1-1") => {
+            "b02dce9d72fa7557f15a1933cc9eefc5a3266437f3ed6c5ae7ddbd0c91d61a68"
+        }
+        versions => panic!("Record the capability contract for {versions:?}: {digest}"),
+    };
+    assert_eq!(
+        digest, pinned,
+        "Capability observations or code/text pairs changed on the frozen corpus. Review the change and version the capability contract.",
+    );
+}
+
+fn capability_signature(corpus: &Corpus, outcomes: &[Outcome]) -> String {
+    use serde_json::json;
+
+    assert_eq!(corpus.cases.len(), outcomes.len());
+    let cases: Vec<_> = corpus
+        .cases
+        .iter()
+        .zip(outcomes)
+        .map(|((case, _), actual)| {
+            let observations: Vec<_> = actual
+                .evidence
+                .iter()
+                .filter_map(|entry| {
+                    let Key::Capability {
+                        category,
+                        skill,
+                        kind,
+                        file,
+                    } = &entry.key
+                    else {
+                        return None;
+                    };
+                    Some(json!([
+                        category,
+                        skill,
+                        format!("{kind:?}"),
+                        file,
+                        entry.at
+                    ]))
+                })
+                .collect();
+            let pairs: Vec<_> = actual
+                .pairs
+                .iter()
+                .map(|entry| {
+                    let locations: Vec<_> = entry
+                        .code
+                        .iter()
+                        .map(|location| (&location.file, location.line))
+                        .collect();
+                    json!([
+                        entry.pair.skill,
+                        entry.pair.category,
+                        format!("{:?}", entry.pair.text),
+                        locations,
+                    ])
+                })
+                .collect();
+            json!([case.id, observations, pairs])
+        })
+        .collect();
+    super::sha256_hex(&serde_json::to_vec(&cases).unwrap())
 }
