@@ -43,8 +43,9 @@ cargo uninstall zorki
 
 ## Verify a pilot archive
 
-Pilot archives target macOS on Apple Silicon and Linux on ARM64. The Linux
-archive requires glibc 2.34 or later.
+Linux archives require glibc 2.34 or later. Choose `linux-amd64` for
+x86-64 (Intel or AMD) or `linux-arm64` for ARM64 (AArch64). The macOS
+Apple Silicon archive is available only for local pilots.
 
 If you received a pilot archive, get its expected SHA-256 through the same
 trusted channel as the published checksum. A match verifies the archive
@@ -53,8 +54,9 @@ archive and its adjacent `.sha256` file. Select the package for your system.
 The checksum file must contain one entry naming that exact archive.
 
 ```sh
-package=zorki-0.1.0-aarch64-apple-darwin
-# For Linux ARM64 use package=zorki-0.1.0-aarch64-unknown-linux-gnu
+package=zorki-0.1.0-linux-amd64
+# For Linux ARM64 use package=zorki-0.1.0-linux-arm64
+# For a macOS Apple Silicon pilot use package=zorki-0.1.0-aarch64-apple-darwin
 archive="$package.tar.gz"
 (
   record=$(LC_ALL=C awk -v archive="$archive" '

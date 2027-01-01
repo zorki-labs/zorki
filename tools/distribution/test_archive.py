@@ -22,7 +22,7 @@ from notices import notice_paths, release_dependencies, render_notices
 
 HOST = TARGETS.get((platform.system(), platform.machine()))
 LINUX = TARGETS[("Linux", "aarch64")]
-PACKAGE = f"zorki-0.1.0-{LINUX}"
+PACKAGE = "zorki-0.1.0-linux-arm64"
 PROJECT_LICENSE_TEXT = (pilot.ROOT / pilot.PROJECT_LICENSE).read_bytes()
 ELF = bytearray(64)
 ELF[:7] = b"\x7fELF\x02\x01\x01"
@@ -41,7 +41,7 @@ HEADERS = {
 def write_fixture_archive(path, extra=None, edit=None, contents=b"synthetic\n", executable=ELF,
                           project_license=PROJECT_LICENSE_TEXT):
     identity = pilot.ARCHIVE_NAME.fullmatch(path.name)
-    package, target = identity["package"], identity["target"]
+    package, target = identity["package"], pilot.ARCHIVE_TARGETS[identity["platform"]]
     with tarfile.open(path, "w:gz", format=tarfile.USTAR_FORMAT) as archive:
         for name, (entry_type, mode) in entry_layout(package).items():
             if project_license is None and name == f"{package}/{pilot.PROJECT_LICENSE}":
@@ -84,6 +84,17 @@ class ArchiveTests(unittest.TestCase):
     def write_archive(self, **kwargs):
         write_fixture_archive(self.archive, **kwargs)
 
+    def test_package_names_identify_the_rust_target_unambiguously(self):
+        for target in TARGETS.values():
+            with self.subTest(target=target):
+                package = pilot.package_name("0.1.0", target)
+                archive = self.root / f"{package}.tar.gz"
+                write_fixture_archive(archive, executable=HEADERS[target])
+                self.assertEqual(verify(archive), ("0.1.0", package))
+        for label in (LINUX, "linux-x86_64", "linux-arm", "linux-amd64-musl"):
+            with self.subTest(label=label), self.assertRaisesRegex(ValueError, "archive filename"):
+                verify(self.root / f"zorki-0.1.0-{label}.tar.gz")
+
     def test_native_writer_preserves_the_archive_contract(self):
         payloads = {
             "zorki": ELF,
@@ -121,11 +132,11 @@ class ArchiveTests(unittest.TestCase):
         guide = (pilot.ROOT / "docs/installation.md").read_text(encoding="utf-8")
         section = guide.split("## Verify a pilot archive\n", 1)[1]
         block = section.split("```sh\n", 1)[1].split("```", 1)[0]
-        package = f"zorki-0.1.0-{HOST}"
+        package = pilot.package_name("0.1.0", HOST)
         script = f"package={package}\n" + block.split("\n", 1)[1]
 
         selected = self.root / f"{package}.tar.gz"
-        alternate = self.root / "zorki-0.1.1-aarch64-unknown-linux-gnu.tar.gz"
+        alternate = self.root / "zorki-0.1.1-linux-arm64.tar.gz"
         write_fixture_archive(selected)
         write_fixture_archive(alternate)
         sidecar = selected.with_name(selected.name + ".sha256")
@@ -186,7 +197,7 @@ class ArchiveTests(unittest.TestCase):
         with tarfile.open(self.archive, "r:gz") as source:
             with tarfile.open(other, "w:gz", format=tarfile.USTAR_FORMAT) as destination:
                 for member in source:
-                    member.name = member.name.replace(LINUX, "aarch64-apple-darwin", 1)
+                    member.name = member.name.replace("linux-arm64", "aarch64-apple-darwin", 1)
                     destination.addfile(member, source.extractfile(member) if member.isfile() else None)
         other.with_name(other.name + ".sha256").write_bytes(checksum(other.name, other.read_bytes()))
         with self.assertRaisesRegex(ValueError, "executable format or architecture"):
@@ -448,7 +459,7 @@ class BuildTests(unittest.TestCase):
             old_binary.chmod(0o755)
             output = root / "target/dist"
             output.mkdir()
-            archive = output / f"zorki-0.1.0-{HOST}.tar.gz"
+            archive = output / f"{pilot.package_name('0.1.0', HOST)}.tar.gz"
             sha = archive.with_name(archive.name + ".sha256")
             archive.write_bytes(b"previous archive")
             sha.write_bytes(checksum(archive.name, archive.read_bytes()))

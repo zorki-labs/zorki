@@ -37,10 +37,17 @@ ELF_MACHINES = {
     "aarch64-unknown-linux-gnu": b"\xb7\x00",
     "x86_64-unknown-linux-gnu": b"\x3e\x00",
 }
+# Only public downloads use short names. Local macOS pilots keep the Rust target.
+PACKAGE_PLATFORMS = {
+    TARGETS[("Linux", "aarch64")]: "linux-arm64",
+    TARGETS[("Linux", "x86_64")]: "linux-amd64",
+    **{target: target for target in MACH_CPUS},
+}
+ARCHIVE_TARGETS = {label: target for target, label in PACKAGE_PLATFORMS.items()}
 ARCHIVE_NAME = re.compile(
     r"(?P<package>zorki-(?P<version>[0-9]+\.[0-9]+\.[0-9]+"
-    r"(?:[-+][A-Za-z0-9.+-]+)?)-(?P<target>"
-    + "|".join(TARGETS.values())
+    r"(?:[-+][A-Za-z0-9.+-]+)?)-(?P<platform>"
+    + "|".join(map(re.escape, ARCHIVE_TARGETS))
     + r"))\.tar\.gz"
 )
 DIRECTORIES = ("", "example", "example/report-format", "example/report-format/scripts")
@@ -169,6 +176,10 @@ def check_project_license(data):
         raise ValueError("The project LICENSE differs from the official Apache-2.0 text.")
 
 
+def package_name(version, target):
+    return f"zorki-{version}-{PACKAGE_PLATFORMS[target]}"
+
+
 def verify(path, destination=None, *, verify_linux_abi=False):
     identity = ARCHIVE_NAME.fullmatch(path.name)
     if identity is None:
@@ -181,7 +192,7 @@ def verify(path, destination=None, *, verify_linux_abi=False):
         raise ValueError("SHA-256 checksum or checksum filename mismatch.")
 
     package = identity["package"]
-    target = identity["target"]
+    target = ARCHIVE_TARGETS[identity["platform"]]
     contents = inspect_archive(data, package)
     executable = contents[f"{package}/zorki"]
     check_executable(executable, target)
@@ -374,7 +385,7 @@ def build(requested_target, *, sbom=False):
     check_project_license(project_license)
     metadata, application = release_metadata(target)
     version = application["version"]
-    package = f"zorki-{version}-{target}"
+    package = package_name(version, target)
     archive_name = f"{package}.tar.gz"
     if not ARCHIVE_NAME.fullmatch(archive_name):
         raise ValueError("Cargo returned an unsupported archive version.")

@@ -30,7 +30,8 @@ to prepare a verified internal wheelhouse for the runner's platform.
 
 ```sh
 python3 tools/distribution/archive.py build
-package=zorki-0.1.0-aarch64-unknown-linux-gnu
+package=zorki-0.1.0-linux-arm64
+# For Linux x86-64 use package=zorki-0.1.0-linux-amd64
 unpack=$(mktemp -d) &&
   python3 tools/distribution/archive.py verify "target/dist/$package/$package.tar.gz" \
     --extract-to "$unpack/release" &&

@@ -6,7 +6,7 @@ import hashlib
 from pathlib import Path
 import re
 
-from archive import TARGETS, checksum, read_regular
+from archive import TARGETS, checksum, package_name, read_regular
 
 
 STABLE_VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
@@ -17,7 +17,7 @@ BINARY_TARGETS = tuple(sorted(target for (system, _), target in TARGETS.items() 
 
 
 def asset_names(version, target):
-    package = f"zorki-{version}-{target}"
+    package = package_name(version, target)
     archive = f"{package}.tar.gz"
     return archive, f"{archive}.sha256", f"{package}.cdx.json"
 

@@ -406,17 +406,17 @@ and point `release_assets` at the downloaded release asset directory.
 
 ```sh
 version=0.1.0
-for target in aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
-  python3 -B tools/distribution/sbom.py --target "$target" \
-    --verify-inventory "$release_assets/zorki-$version-$target.cdx.json"
-done
+python3 -B tools/distribution/sbom.py --target aarch64-unknown-linux-gnu \
+  --verify-inventory "$release_assets/zorki-$version-linux-arm64.cdx.json"
+python3 -B tools/distribution/sbom.py --target x86_64-unknown-linux-gnu \
+  --verify-inventory "$release_assets/zorki-$version-linux-amd64.cdx.json"
 ```
 
 To verify a published archive, download it and its `.sha256` file. On macOS
 use `shasum -a 256 -c` in place of `sha256sum --check`.
 
 ```sh
-archive=zorki-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+archive=zorki-0.1.0-linux-amd64.tar.gz
 sha256sum --check "$archive.sha256"
 gh attestation verify "$archive" --repo zorki-labs/zorki \
   --signer-workflow zorki-labs/zorki/.github/workflows/release.yml \

@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 sys.dont_write_bytecode = True
-from archive import ROOT, checksum
+from archive import ROOT, checksum, package_name
 from assets import BINARY_TARGETS, MANIFEST, PROVENANCE, source_name, verified_assets
 from linux_abi import LINUX_LOADERS
 from preflight import verify_checkout
@@ -107,12 +107,12 @@ class ReleaseTests(unittest.TestCase):
         for target in BINARY_TARGETS:
             directory = self.incoming / f"native-{target}"
             directory.mkdir(parents=True)
-            package = f"zorki-0.1.0-{target}"
+            package = package_name("0.1.0", target)
             archive = directory / f"{package}.tar.gz"
             write_fixture_archive(archive, executable=HEADERS[target])
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
             (directory / f"{package}.cdx.json").write_bytes(render_sbom(metadata, app, target, digest))
-        self.sbom = self.incoming / f"native-{LINUX}/zorki-0.1.0-{LINUX}.cdx.json"
+        self.sbom = self.incoming / f"native-{LINUX}/zorki-0.1.0-linux-arm64.cdx.json"
 
     def assemble(self, *, reviewed=None):
         return assemble(self.incoming, self.output, "0.1.0", validator=self.validator,
@@ -343,7 +343,7 @@ class ReleaseTests(unittest.TestCase):
         )
         self.assertEqual(len(tuple(assets.iterdir())), 9)
 
-        for name in (f"zorki-0.1.0-{LINUX}.tar.gz", f"zorki-0.1.0-{LINUX}.cdx.json", source_name("0.1.0")):
+        for name in ("zorki-0.1.0-linux-arm64.tar.gz", "zorki-0.1.0-linux-arm64.cdx.json", source_name("0.1.0")):
             attachment = assets / name
             original = attachment.read_bytes()
             with self.subTest(attachment=name, mutation="replacement"):
@@ -379,13 +379,10 @@ class ReleaseTests(unittest.TestCase):
         ])
         self.assertEqual(formula.count('depends_on "rust"'), 1)
         self.assertIn('\n  on_macos do\n    depends_on "rust" => :build\n  end\n', formula)
-        for arch, target in (
-            ("arm", "aarch64-unknown-linux-gnu"),
-            ("intel", "x86_64-unknown-linux-gnu"),
-        ):
+        for arch, platform in (("arm", "linux-arm64"), ("intel", "linux-amd64")):
             with self.subTest(arch=arch):
                 arch_block = linux.split(f"    on_{arch} do\n", 1)[1].split("\n    end", 1)[0]
-                archive = assets / f"zorki-0.1.0-{target}.tar.gz"
+                archive = assets / f"zorki-0.1.0-{platform}.tar.gz"
                 digest = hashlib.sha256(archive.read_bytes()).hexdigest()
                 self.assertEqual([line.strip() for line in arch_block.splitlines()], [
                     f'url "https://github.com/zorki-labs/zorki/releases/download/v0.1.0/{archive.name}"',
