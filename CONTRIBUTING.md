@@ -84,8 +84,8 @@ functions. Clippy flags candidates for splitting by responsibility.
 ### Integration
 
 Use Linux with a Bash shell and permission to create a network namespace
-with `sudo unshare`. The first block prepares the toolchain, locked
-dependencies and pinned schemas.
+with non-interactive `sudo unshare`. The first block prepares the toolchain,
+locked dependencies and pinned schemas.
 
 ```sh
 export RUSTUP_TOOLCHAIN=1.91.0 PYTHONDONTWRITEBYTECODE=1
@@ -103,19 +103,20 @@ archive, validates the extracted CLI's JSON v1 output, and exercises the
 [GitLab pilot](examples/gitlab-ci/README.md) with synthetic data.
 
 ```sh
-python3 tools/distribution/test_archive.py
 export ZORKI_CYCLONEDX_SCHEMA_DIR="$ci_tmp/cyclonedx-1.6"
 uv run --offline --no-project --python 3.13 --with-requirements integrations/ci/requirements.txt \
-  python tools/distribution/test_release.py
-python3 tools/distribution/archive.py build > "$ci_tmp/archive-paths"
-archive=$(head -n 1 "$ci_tmp/archive-paths")
-sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- \
-  /usr/bin/python3 tools/distribution/check.py "$archive"
-python3 tools/distribution/archive.py verify "$archive" --extract-to "$ci_tmp/zorki-extracted"
-uv run --offline --python 3.13 --script crates/zorki/tests/inspect_json_schema.py \
-  --cli "$ci_tmp/zorki-extracted/$(basename "$archive" .tar.gz)/zorki"
+  python -m unittest discover -s tools/distribution
+python3 tools/distribution/source_paths.py
+python3 tools/distribution/native.py --extract "$ci_tmp/zorki-extracted" --github-output "$ci_tmp/native"
+archive=$(sed -n 's/^archive=//p' "$ci_tmp/native")
+cli=$(sed -n 's/^cli=//p' "$ci_tmp/native")
+uv run --offline --python 3.13 --script crates/zorki/tests/inspect_json_schema.py --cli "$cli"
 uv run --offline --python 3.13 --script examples/gitlab-ci/check.py --archive "$archive"
 ```
+
+Run `python3 tools/distribution/source_paths.py` after staging changes to
+check the index for private roots. The same root policy applies to source
+export. Public docs and nested synthetic fixtures are permitted.
 
 ### Detection quality
 
@@ -135,8 +136,9 @@ python3 tools/ci/detection_quality.py
 
 Install cargo-deny 0.22.3 from its
 [pinned release](https://github.com/EmbarkStudios/cargo-deny/releases/tag/0.22.3)
-and verify the archive digest for your platform. The Linux x86-64 checksum
-is pinned in [CI](.github/workflows/ci.yml).
+and verify the archive digest for your platform. The
+[CI installer](tools/ci/cargo_deny.py) pins the Linux x86-64 digest and
+verifies it before writing the executable.
 
 ```sh
 export RUSTUP_TOOLCHAIN=1.91.0
@@ -291,31 +293,53 @@ from the commit, and gzip uses a fixed timestamp and an empty original name.
 The formula uses this exact uploaded asset for macOS source builds.
 [GitHub automatic archive stability](https://docs.github.com/en/repositories/working-with-files/using-files/downloading-source-code-archives#stability-of-source-code-archives)
 
-1. Before dispatching a candidate, confirm that **All checks passed**
-   succeeded on the full candidate SHA on `main`. Carry out this check
-   manually. Leave **Attest the assets and create a draft for manual
-   publication** unchecked for the candidate run. Review the
-   `release-assets` and `homebrew-formula` artifacts and confirm the full
-   source SHA in the run summary.
-2. Select that option and enter the full SHA of the approved candidate in
-   `candidate_sha`. The draft run must resolve `main` to that SHA. If `main`
-   advanced, run and review a new candidate before preparing a draft.
-   Check the draft's commit, generated notes, and assets. The release includes
-   two Linux archives, their `.sha256` and `.cdx.json` files, the source
-   archive, `SHA256SUMS` and `zorki-build-provenance.sigstore.json`. This gives
-   seven payloads, eight attestation subjects and nine uploaded attachments.
-   GitHub's automatic source links are separate. The workflow checks
-   that the asset directory matches the signed manifest exactly and uploads
-   the verified files and provenance bundle. An existing release or a tag
-   pointing to another commit stops draft preparation. If an upload stops
-   partway, inspect the existing draft before retrying.
-   [GitHub CLI release creation](https://cli.github.com/manual/gh_release_create)
-3. Before publishing, download all draft attachments into a new directory.
-   Verify `SHA256SUMS` against the approved full `candidate_sha` using the
-   downloaded bundle, then check the exact attachment set and file checksums.
-   Run these commands from a checkout whose `origin` points to
-   `zorki-labs/zorki`, with `candidate_sha` set and the approved commit
-   available locally. Set `tag` to the draft version.
+1. Leave **Attest the assets and create a draft for manual publication**
+   unchecked for the candidate run. Preflight requires **All checks passed**
+   in the current successful `main` push CI attempt for the exact release SHA.
+   Record the candidate run ID, attempt and full source SHA from the summary.
+   Confirm that the four native jobs passed and both privileged jobs were
+   skipped. Download and verify both artifacts from the approved run. Set
+   `candidate_run` to that run ID.
+
+   ```sh
+   candidate_dir=$(mktemp -d)
+   gh run download "$candidate_run" --repo zorki-labs/zorki \
+     --name release-assets --dir "$candidate_dir/assets"
+   gh run download "$candidate_run" --repo zorki-labs/zorki \
+     --name homebrew-formula --dir "$candidate_dir/formula"
+   python3 -B tools/distribution/assets.py --version 0.1.0 "$candidate_dir/assets"
+   shasum -a 256 "$candidate_dir/assets/SHA256SUMS" "$candidate_dir/formula/zorki.rb"
+   ```
+
+   Review the source archive, both SBOMs and the formula with the local
+   checks below. Confirm that the two hashes match the approved attempt's
+   summary and record them with that attempt.
+
+2. Select **Attest the assets and create a draft for manual publication**.
+   Enter the approved full SHA in `candidate_sha`, the recorded
+   `SHA256SUMS` digest in `manifest_sha256`, and the recorded `zorki.rb`
+   digest in `formula_sha256`. Assembly compares the new files to both
+   reviewed digests before attestation. If `main` advances, a digest differs,
+   or the successful CI attempt changes, review fresh candidate evidence
+   before preparing another draft. Run preflight as part of the same
+   release attempt when rerunning draft preparation.
+
+   Check the draft's commit, generated notes and nine attachments. The
+   release includes two Linux archives, their checksum sidecars and
+   CycloneDX SBOMs, the source archive, `SHA256SUMS` and the provenance
+   bundle. GitHub generates separate source links. The draft job checks the
+   current CI attempt immediately before the first write. An existing
+   release or a tag pointing to another commit stops draft preparation.
+   After a failed write, inspect the draft and its attachments before
+   taking further action. [GitHub Releases API](https://docs.github.com/en/rest/releases/releases#create-a-release)
+
+3. Before publishing, download all draft attachments and the formula
+   artifact from that draft run into new directories. Compare both digests
+   against the approved candidate, and verify provenance and exact assets.
+   Run these commands from a checkout with the approved commit available
+   locally. Set `candidate_sha` to the approved SHA, `draft_run` to the draft
+   run ID, and `manifest_sha256` and `formula_sha256` to the reviewed candidate
+   digests. Set `tag` to the draft version.
    [GitHub CLI asset downloads](https://cli.github.com/manual/gh_release_download)
 
    ```sh
@@ -323,7 +347,11 @@ The formula uses this exact uploaded asset for macOS source builds.
    (
      set -eu
      review_dir=$(mktemp -d)
+     formula_dir=$(mktemp -d)
      gh release download "$tag" --repo zorki-labs/zorki --dir "$review_dir"
+     gh run download "$draft_run" --repo zorki-labs/zorki --name homebrew-formula --dir "$formula_dir"
+     printf '%s  %s\n' "$manifest_sha256" "$review_dir/SHA256SUMS" "$formula_sha256" "$formula_dir/zorki.rb" \
+       | shasum -a 256 -c
      gh attestation verify "$review_dir/SHA256SUMS" --repo zorki-labs/zorki \
        --bundle "$review_dir/zorki-build-provenance.sigstore.json" \
        --signer-workflow zorki-labs/zorki/.github/workflows/release.yml \
@@ -363,13 +391,25 @@ mkdir -p target/dist
 schema_dir="$PWD/target/dist/cyclonedx-1.6"
 python3 tools/distribution/sbom.py --fetch-schemas "$schema_dir"
 uv run --no-project --python 3.13 --with-requirements integrations/ci/requirements.txt \
-  python -c 'import jsonschema'
+  python --version
 ZORKI_CYCLONEDX_SCHEMA_DIR="$schema_dir" \
   uv run --offline --no-project --python 3.13 --with-requirements integrations/ci/requirements.txt \
-    python tools/distribution/test_release.py
+    python -m unittest discover -s tools/distribution
 uv run --offline --no-project --python 3.13 --with-requirements integrations/ci/requirements.txt \
   python tools/distribution/release.py --version 0.1.0 --schema-dir "$schema_dir" \
     --source-commit "$(git rev-parse HEAD)" --inputs native-builds --output prepared
+```
+
+To compare the downloaded Linux SBOMs with the approved commit's locked
+normal Cargo dependencies, cache dependencies with `cargo fetch --locked`
+and point `release_assets` at the downloaded release asset directory.
+
+```sh
+version=0.1.0
+for target in aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
+  python3 -B tools/distribution/sbom.py --target "$target" \
+    --verify-inventory "$release_assets/zorki-$version-$target.cdx.json"
+done
 ```
 
 To verify a published archive, download it and its `.sha256` file. On macOS
