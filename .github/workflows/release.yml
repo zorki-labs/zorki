@@ -15,6 +15,14 @@ on:
         description: Full commit SHA from the approved candidate run (required for a draft)
         required: false
         type: string
+      manifest_sha256:
+        description: SHA-256 of the reviewed candidate checksum manifest (required for a draft)
+        required: false
+        type: string
+      formula_sha256:
+        description: SHA-256 of the reviewed candidate Homebrew formula (required for a draft)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -28,8 +36,34 @@ env:
   PYTHONDONTWRITEBYTECODE: '1'
 
 jobs:
+  preflight:
+    name: Verify the release SHA and main CI
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # Review the exact main CI run and attempt.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.11.19'
+          enable-cache: false
+      - name: Review the checked-out source and exact CI attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREPARE_DRAFT: ${{ inputs.prepare_draft }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          REVIEWED_MANIFEST: ${{ inputs.manifest_sha256 }}
+          REVIEWED_FORMULA: ${{ inputs.formula_sha256 }}
+        run: uv run --no-project --python 3.13 python tools/distribution/preflight.py --summary "$GITHUB_STEP_SUMMARY"
+
   build:
     name: Build and verify ${{ matrix.target }}
+    needs: preflight
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -48,18 +82,6 @@ jobs:
       RUSTUP_TOOLCHAIN: '1.91.0'
       TARGET: ${{ matrix.target }}
     steps:
-      - name: Validate release inputs
-        shell: bash
-        env:
-          PREPARE_DRAFT: ${{ inputs.prepare_draft }}
-          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
-        run: |
-          [[ "$GITHUB_REF" == refs/heads/main ]]
-          [[ "$RELEASE_VERSION" =~ ^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$ ]]
-          if [[ "$PREPARE_DRAFT" == true && ( ! "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ || "$CANDIDATE_SHA" != "$GITHUB_SHA" ) ]]; then
-            echo 'Draft preparation requires the full approved candidate SHA to match this run.' >&2
-            exit 1
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -69,9 +91,6 @@ jobs:
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update \
             --component rust-docs --component rustfmt --component clippy
-          cargo_version=$(cargo metadata --locked --offline --no-deps --format-version 1 \
-            | jq -er '.packages[] | select(.name == "zorki") | .version')
-          test "$cargo_version" = "$RELEASE_VERSION"
           cargo fetch --locked --target "$TARGET"
       - name: Test release sources
         run: |
@@ -115,19 +134,22 @@ jobs:
         run: |
           python3 tools/distribution/sbom.py --fetch-schemas "$RUNNER_TEMP/cyclonedx-1.6"
           uv run --no-project --python 3.13 --with-requirements integrations/ci/requirements.txt \
-            python -c 'import jsonschema'
+            python --version
       - name: Assemble verified assets and check Homebrew formula syntax
+        env:
+          PREPARE_DRAFT: ${{ inputs.prepare_draft }}
+          REVIEWED_MANIFEST: ${{ inputs.manifest_sha256 }}
+          REVIEWED_FORMULA: ${{ inputs.formula_sha256 }}
         run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          export ZORKI_CYCLONEDX_SCHEMA_DIR="$RUNNER_TEMP/cyclonedx-1.6"
+          ZORKI_CYCLONEDX_SCHEMA_DIR="$RUNNER_TEMP/cyclonedx-1.6" \
           uv run --offline --no-project --python 3.13 --with-requirements integrations/ci/requirements.txt \
             python tools/distribution/test_release.py
           uv run --offline --no-project --python 3.13 --with-requirements integrations/ci/requirements.txt \
             python tools/distribution/release.py --version "$RELEASE_VERSION" \
-              --schema-dir "$ZORKI_CYCLONEDX_SCHEMA_DIR" --source-commit "$GITHUB_SHA" \
-              --inputs native-builds --output prepared
+              --schema-dir "$RUNNER_TEMP/cyclonedx-1.6" --source-commit "$GITHUB_SHA" \
+              --inputs native-builds --output prepared --summary "$GITHUB_STEP_SUMMARY" \
+              --prepare-draft "$PREPARE_DRAFT" --reviewed-manifest "$REVIEWED_MANIFEST" --reviewed-formula "$REVIEWED_FORMULA"
           ruby -c prepared/Formula/zorki.rb
-          printf 'Source commit %s\n' "\`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-assets
@@ -164,10 +186,11 @@ jobs:
           path: assets
       - name: Verify the exact set of attestation subjects
         id: verified
-        shell: bash
-        run: |
-          paths=$(python3 tools/distribution/assets.py --version "$RELEASE_VERSION" assets)
-          printf 'paths<<EOF\n%s\nEOF\n' "$paths" >> "$GITHUB_OUTPUT"
+        env:
+          REVIEWED_MANIFEST: ${{ inputs.manifest_sha256 }}
+        run: >-
+          python3 tools/distribution/assets.py --version "$RELEASE_VERSION" --manifest-sha256 "$REVIEWED_MANIFEST"
+          --github-output "$GITHUB_OUTPUT" assets
       - name: Sign build provenance
         id: provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2

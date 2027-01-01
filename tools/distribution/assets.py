@@ -2,6 +2,7 @@
 """Check the exact set of release assets against its checksum manifest."""
 
 import argparse
+import hashlib
 from pathlib import Path
 import re
 
@@ -9,6 +10,7 @@ from archive import TARGETS, checksum, read_regular
 
 
 STABLE_VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
 MANIFEST = "SHA256SUMS"
 PROVENANCE = "zorki-build-provenance.sigstore.json"
 BINARY_TARGETS = tuple(sorted(target for (system, _), target in TARGETS.items() if system == "Linux"))
@@ -39,6 +41,15 @@ def checksum_manifest(payloads):
     return b"".join(checksum(path.name, read_regular(path)) for path in payloads)
 
 
+def file_digest(path):
+    return hashlib.sha256(read_regular(path)).hexdigest()
+
+
+def require_digest(name, actual, reviewed):
+    if not SHA256.fullmatch(reviewed) or actual != reviewed:
+        raise ValueError(f"{name} SHA-256 does not match the reviewed candidate.")
+
+
 def verified_assets(directory, version, *, with_provenance=False):
     payloads = payload_paths(directory, version)
     manifest = directory / MANIFEST
@@ -61,10 +72,20 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True)
     parser.add_argument("--with-provenance", action="store_true", help="require the draft's provenance bundle")
+    parser.add_argument("--manifest-sha256", help="require the reviewed checksum manifest digest")
+    parser.add_argument("--github-output", type=Path, help="write the attestation subjects as step output")
     parser.add_argument("directory", type=Path)
     args = parser.parse_args()
     try:
         paths = verified_assets(args.directory, args.version, with_provenance=args.with_provenance)
+        if args.manifest_sha256 is not None:
+            require_digest(MANIFEST, file_digest(args.directory / MANIFEST), args.manifest_sha256)
+        if args.github_output is not None:
+            names = [str(path) for path in paths]
+            if any("\r" in name or "\n" in name for name in names):
+                raise ValueError("An attestation subject path contains a newline.")
+            with args.github_output.open("a", encoding="utf-8") as file:
+                file.write("paths<<EOF\n" + "\n".join(names) + "\nEOF\n")
     except (OSError, ValueError) as error:
         parser.exit(1, f"zorki release: {error}\n")
     for path in paths:

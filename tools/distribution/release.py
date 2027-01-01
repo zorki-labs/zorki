@@ -2,7 +2,7 @@
 """Assemble verified release assets and a Homebrew formula for review."""
 
 import argparse
-import hashlib
+import os
 from pathlib import Path
 import subprocess
 import tarfile
@@ -10,7 +10,10 @@ import tempfile
 import zlib
 
 from archive import ROOT, TARGETS, read_regular, verify
-from assets import BINARY_TARGETS, MANIFEST, STABLE_VERSION, asset_names, checksum_manifest, payload_paths, source_name
+from assets import (
+    BINARY_TARGETS, MANIFEST, STABLE_VERSION, asset_names, checksum_manifest, file_digest,
+    payload_paths, require_digest, source_name,
+)
 from linux_abi import GLIBC_FLOOR, LINUX_LOADERS
 from sbom import SBOM_LIMIT, artifact_metadata, decode_sbom, load_validator
 from source import export_source
@@ -21,7 +24,7 @@ HOMEPAGE = "https://github.com/zorki-labs/zorki"
 
 def formula(version, assets):
     def download(name, indent):
-        digest = hashlib.sha256(read_regular(assets / name)).hexdigest()
+        digest = file_digest(assets / name)
         return (
             f'{indent}url "{HOMEPAGE}/releases/download/v{version}/{name}"',
             f'{indent}sha256 "{digest}"',
@@ -143,7 +146,7 @@ def stage_target(source, assets, version, target, validator):
     (assets / sbom_name).write_bytes(sbom)
 
 
-def assemble(source, output, version, *, validator, repository, commit):
+def assemble(source, output, version, *, validator, repository, commit, reviewed=None):
     if not STABLE_VERSION.fullmatch(version):
         raise ValueError("Use a stable Cargo version such as 0.1.0.")
     if source.is_symlink() or {entry.name for entry in source.iterdir()} != {f"native-{target}" for target in BINARY_TARGETS}:
@@ -162,8 +165,14 @@ def assemble(source, output, version, *, validator, repository, commit):
 
         tap = staged / "Formula"
         tap.mkdir()
-        (tap / "zorki.rb").write_text(formula(version, assets), encoding="utf-8")
+        formula_file = tap / "zorki.rb"
+        formula_file.write_text(formula(version, assets), encoding="utf-8")
+        digests = {MANIFEST: file_digest(assets / MANIFEST), "zorki.rb": file_digest(formula_file)}
+        if reviewed is not None:
+            for name, actual in digests.items():
+                require_digest(name, actual, reviewed[name])
         staged.rename(output)
+    return digests
 
 
 def main():
@@ -173,10 +182,24 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--schema-dir", type=Path, required=True)
     parser.add_argument("--source-commit", required=True)
+    parser.add_argument("--prepare-draft", choices=("true", "false"), default="false")
+    parser.add_argument("--reviewed-manifest", default="")
+    parser.add_argument("--reviewed-formula", default="")
+    parser.add_argument("--summary", type=Path, help="Record the source and artifact digests.")
     args = parser.parse_args()
     try:
-        assemble(args.inputs, args.output, args.version, validator=load_validator(args.schema_dir),
-                 repository=ROOT, commit=args.source_commit)
+        reviewed = {MANIFEST: args.reviewed_manifest, "zorki.rb": args.reviewed_formula}
+        digests = assemble(
+            args.inputs, args.output, args.version, validator=load_validator(args.schema_dir),
+            repository=ROOT, commit=args.source_commit,
+            reviewed=reviewed if args.prepare_draft == "true" else None,
+        )
+        if args.summary is not None:
+            run, attempt = os.environ.get("GITHUB_RUN_ID", "local"), os.environ.get("GITHUB_RUN_ATTEMPT", "1")
+            with args.summary.open("a", encoding="utf-8") as file:
+                file.write(f"Release run `{run}` attempt `{attempt}` for source commit `{args.source_commit}`.\n\n")
+                for name, digest in digests.items():
+                    file.write(f"- `{name}` SHA-256 `{digest}`\n")
     except (OSError, EOFError, ValueError, subprocess.SubprocessError, tarfile.TarError, zlib.error) as error:
         parser.exit(1, f"zorki release: {error}\n")
 

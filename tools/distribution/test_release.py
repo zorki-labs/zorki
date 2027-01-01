@@ -112,9 +112,21 @@ class ReleaseTests(unittest.TestCase):
             (directory / f"{package}.cdx.json").write_bytes(render_sbom(metadata, app, target, digest))
         self.sbom = self.incoming / f"native-{LINUX}/zorki-0.1.0-{LINUX}.cdx.json"
 
-    def assemble(self):
-        assemble(self.incoming, self.output, "0.1.0", validator=self.validator,
-                 repository=self.repository, commit=self.commit)
+    def assemble(self, *, reviewed=None):
+        return assemble(self.incoming, self.output, "0.1.0", validator=self.validator,
+                        repository=self.repository, commit=self.commit, reviewed=reviewed)
+
+    def test_draft_rebuild_requires_the_reviewed_manifest_and_formula(self):
+        digests = self.assemble()
+        self.assertEqual(set(digests), {MANIFEST, "zorki.rb"})
+        self.output.rename(self.output.with_name("candidate"))
+        for filename in digests:
+            with self.subTest(filename=filename):
+                reviewed = {**digests, filename: "0" * 64}
+                with self.assertRaisesRegex(ValueError, f"{filename} SHA-256 does not match"):
+                    self.assemble(reviewed=reviewed)
+                self.assertFalse(self.output.exists())
+        self.assertEqual(self.assemble(reviewed=digests), digests)
 
     def git(self, *args):
         env = {
