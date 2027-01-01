@@ -167,9 +167,11 @@ builds the selected commit with Rust 1.91.0 on four GitHub-hosted runners.
 | Linux ARM64 | `ubuntu-22.04-arm` |
 | Linux x86-64 | `ubuntu-22.04` |
 
-Each job runs workspace tests and packaging tests, builds the CLI and exercises the extracted archive with networking
-disabled. The assembly step requires all four targets and verifies the archive
-contents, checksums, and each SBOM against the pinned CycloneDX 1.6 schema.
+Each job runs workspace and packaging tests, builds the CLI and exercises
+the extracted archive with networking disabled. Assembly requires all four
+jobs to pass and accepts only the Linux archive sets. The macOS jobs exercise
+the same native packaging checks on their runners. Assembly verifies the
+Linux archives, their checksums and their SBOMs against CycloneDX 1.6.
 It also verifies the SBOM's archive identity and requires the `zorki-core`
 component to record the Cargo workspace release version. For each Linux
 archive, GNU `readelf` checks the system loader and the executable's glibc
@@ -181,6 +183,13 @@ records the archive SHA-256. System libraries and the Rust standard library
 are outside this Cargo inventory. The archive carries the Rust attribution
 notices separately.
 
+Assembly also exports the complete tracked source tree for the selected
+commit into `zorki-<version>-source.tar.gz`. The versioned tar root, Git tree,
+workspace version and required build files are verified. Tar metadata comes
+from the commit, and gzip uses a fixed timestamp and an empty original name.
+The formula uses this exact uploaded asset for macOS source builds.
+[GitHub automatic archive stability](https://docs.github.com/en/repositories/working-with-files/using-files/downloading-source-code-archives#stability-of-source-code-archives)
+
 1. For a candidate run, leave **Attest the assets and create a draft for manual
    publication** unchecked. Review the `release-assets` and `homebrew-formula`
    artifacts. Record the full source commit SHA from the run summary.
@@ -188,8 +197,10 @@ notices separately.
    `candidate_sha`. The draft run must resolve `main` to that SHA. If `main`
    advanced, run and review a new candidate before preparing a draft.
    Check the draft's commit, generated notes, and assets. The release includes
-   the four CLI archives, their `.sha256` and `.cdx.json` files, a `SHA256SUMS`
-   manifest, and `zorki-build-provenance.sigstore.json`. The workflow checks
+   two Linux archives, their `.sha256` and `.cdx.json` files, the source
+   archive, `SHA256SUMS` and `zorki-build-provenance.sigstore.json`. This gives
+   seven payloads, eight attestation subjects and nine uploaded attachments.
+   GitHub's automatic source links are separate. The workflow checks
    that the asset directory matches the signed manifest exactly and uploads
    the verified files and provenance bundle. An existing release or a tag
    pointing to another commit stops draft preparation. If an upload stops
@@ -214,6 +225,8 @@ notices separately.
        --signer-workflow zorki-labs/zorki/.github/workflows/release.yml \
        --source-ref refs/heads/main --source-digest "$candidate_sha" --deny-self-hosted-runners
      python3 -B tools/distribution/assets.py --version "${tag#v}" --with-provenance "$review_dir"
+     uv run --offline --no-project --python 3.13 python tools/distribution/source.py \
+       --version "${tag#v}" --source-commit "$candidate_sha" "$review_dir/zorki-${tag#v}-source.tar.gz"
    )
    ```
 
@@ -238,7 +251,8 @@ notices separately.
 To repeat assembly locally, install GNU Binutils (`readelf` or `greadelf`)
 and prepare the pinned schema and Python validator once. The schema download
 verifies each file against a locked SHA-256. With those inputs cached,
-assemble the four downloaded `native-<target>` artifact directories offline.
+assemble the two downloaded Linux `native-<target>` directories offline with
+the candidate commit checked out.
 
 ```sh
 mkdir -p target/dist
@@ -251,7 +265,7 @@ ZORKI_CYCLONEDX_SCHEMA_DIR="$schema_dir" \
     python tools/distribution/test_release.py
 uv run --offline --no-project --python 3.13 --with-requirements integrations/ci/requirements.txt \
   python tools/distribution/release.py --version 0.1.0 --schema-dir "$schema_dir" \
-    --inputs native-builds --output prepared
+    --source-commit "$(git rev-parse HEAD)" --inputs native-builds --output prepared
 ```
 
 To verify a published archive, download it and its `.sha256` file. On macOS
@@ -265,15 +279,20 @@ gh attestation verify "$archive" --repo zorki-labs/zorki \
   --deny-self-hosted-runners
 ```
 
-After the release is public, use the `homebrew-formula` artifact from that
-same run for `Formula/zorki.rb` in `zorki-labs/homebrew-tap`. Its platform
-URLs and checksums come from the verified archives. Test the formula against
-the published assets before merging it in the tap. The tap installs the CLI,
-license notices, and synthetic example from the archive. The archive README
-shows how to resolve the Homebrew prefix to a physical path before running the
-installed example. On Linux, the formula requires system glibc 2.34 or later
-for the loader used by the archive. `brew test` checks the example's `CAP-001`,
-`scripts/format.py:2` and complete coverage.
+After the release is public, use `homebrew-formula` from the draft run for
+`Formula/zorki.rb` in `zorki-labs/homebrew-tap`. Both macOS architectures use
+the same source URL and checksum. Homebrew fetches the locked Cargo graph
+using its Rust build dependency, then installs with `cargo install --locked`
+offline. The macOS installation needs a developer toolchain, downloads and
+local compile time. The Linux formula installs the archive for its
+architecture and checks system glibc 2.34 or later before copying the binary.
+Test against the published assets before merging the formula in the tap.
+
+Both install paths include license notices and the synthetic formatter. The
+macOS formula collects notices from the exact Cargo dependencies and Rust
+compiler used for the build. The installed README explains how to resolve the
+example path. After installation, Zorki runs offline. `brew test` checks
+`CAP-001`, `scripts/format.py:2` and complete coverage.
 [Homebrew tap guide](https://docs.brew.sh/How-to-Create-and-Maintain-a-Tap)
 
 ## Privacy review

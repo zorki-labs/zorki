@@ -11,11 +11,12 @@ import unittest
 from unittest import mock
 
 sys.dont_write_bytecode = True
-from archive import checksum
-from assets import MANIFEST, PROVENANCE, verified_assets
+from archive import ROOT, checksum
+from assets import BINARY_TARGETS, MANIFEST, PROVENANCE, source_name, verified_assets
 from linux_abi import LINUX_LOADERS
 from release import assemble
 from sbom import load_validator, render_sbom
+from source import BUILD_INPUTS, export_source, verify_source
 from test_archive import HEADERS, LINUX, write_fixture_archive
 
 
@@ -39,6 +40,15 @@ class ReleaseTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
         self.incoming, self.output = root / "incoming", root / "release"
+        self.repository = root / "checkout"
+        self.repository.mkdir()
+        self.git("init", "--object-format=sha1")
+        for name in BUILD_INPUTS:
+            path = self.repository / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes((ROOT / name).read_bytes())
+        self.git("add", ".")
+        self.commit = self.commit_source()
         self.elf_reports = {
             target: elf_report(target, "GLIBC_2.2.5", "GLIBC_2.34") for target in LINUX_LOADERS
         }
@@ -54,18 +64,68 @@ class ReleaseTests(unittest.TestCase):
                 {"id": "core", "deps": []},
             ]},
         }
-        for target, header in HEADERS.items():
+        for target in BINARY_TARGETS:
             directory = self.incoming / f"native-{target}"
             directory.mkdir(parents=True)
             package = f"zorki-0.1.0-{target}"
             archive = directory / f"{package}.tar.gz"
-            write_fixture_archive(archive, executable=header)
+            write_fixture_archive(archive, executable=HEADERS[target])
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
             (directory / f"{package}.cdx.json").write_bytes(render_sbom(metadata, app, target, digest))
         self.sbom = self.incoming / f"native-{LINUX}/zorki-0.1.0-{LINUX}.cdx.json"
 
     def assemble(self):
-        assemble(self.incoming, self.output, "0.1.0", validator=self.validator)
+        assemble(self.incoming, self.output, "0.1.0", validator=self.validator,
+                 repository=self.repository, commit=self.commit)
+
+    def git(self, *args):
+        env = {
+            "PATH": os.environ.get("PATH", os.defpath),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_SYSTEM": os.devnull,
+        }
+        return subprocess.run(
+            ["git", "-C", self.repository, "-c", "core.hooksPath=/dev/null", "-c",
+             "user.name=Release Test", "-c", "user.email=release@example.invalid", *args],
+            env=env, check=True, capture_output=True, text=True,
+        ).stdout.strip()
+
+    def commit_source(self):
+        self.git("commit", "-m", "Synthetic release source")
+        return self.git("rev-parse", "HEAD")
+
+    def test_source_export_uses_only_the_candidate_and_is_repeatable(self):
+        self.assemble()
+        source = self.output / "assets" / source_name("0.1.0")
+        (self.repository / "untracked-secret.txt").write_text("synthetic")
+        (self.repository / "examples/codex/before.toml").write_text("uncommitted edit")
+        self.assertEqual(source.read_bytes(), export_source(self.repository, "0.1.0", self.commit))
+        verify_source(source, self.repository, "0.1.0", self.commit)
+
+        self.git("add", "examples/codex/before.toml")
+        other = self.commit_source()
+        with self.assertRaisesRegex(ValueError, "source commit does not match"):
+            verify_source(source, self.repository, "0.1.0", other)
+
+    def test_source_rejects_a_mismatched_version_and_missing_demo_input(self):
+        with self.assertRaisesRegex(ValueError, "source workspace version does not match"):
+            export_source(self.repository, "0.1.1", self.commit)
+        self.git("rm", "examples/codex/after.toml")
+        self.commit = self.commit_source()
+        with self.assertRaisesRegex(ValueError, "required build input: examples/codex/after.toml"):
+            self.assemble()
+        self.assertFalse(self.output.exists())
+
+    def test_assembly_requires_only_the_two_native_linux_artifacts(self):
+        darwin = self.incoming / "native-aarch64-apple-darwin"
+        darwin.mkdir()
+        with self.assertRaisesRegex(ValueError, "only the native Linux build artifacts"):
+            self.assemble()
+        darwin.rmdir()
+        (self.incoming / f"native-{LINUX}").rename(self.incoming.parent / "missing-artifact")
+        with self.assertRaisesRegex(ValueError, "only the native Linux build artifacts"):
+            self.assemble()
+        self.assertFalse(self.output.exists())
 
     def test_assembly_rejects_linux_archives_above_the_glibc_baseline(self):
         for target in LINUX_LOADERS:
@@ -149,21 +209,23 @@ class ReleaseTests(unittest.TestCase):
             checksum(path.name, path.read_bytes()).rstrip()
             for path in assets.iterdir() if path.name != MANIFEST
         }
-        self.assertEqual(len(expected), 12)
+        self.assertEqual(len(expected), 7)
         self.assertEqual(set((assets / MANIFEST).read_bytes().splitlines()), expected)
         self.assertEqual(set(verified_assets(assets, "0.1.0")), set(assets.iterdir()))
 
     def test_release_verification_rejects_out_of_manifest_files_even_with_valid_checksums(self):
         self.assemble()
         assets = self.output / "assets"
-        extra = assets / "unreviewed.txt"
-        extra.write_bytes(b"synthetic\n")
-        with self.assertRaisesRegex(ValueError, "exactly the release payloads"):
-            verified_assets(assets, "0.1.0")
-        with (assets / MANIFEST).open("ab") as manifest:
-            manifest.write(checksum(extra.name, extra.read_bytes()))
-        with self.assertRaisesRegex(ValueError, "exactly the release payloads"):
-            verified_assets(assets, "0.1.0")
+        original = (assets / MANIFEST).read_bytes()
+        for name in ("unreviewed.txt", "zorki-0.1.0-aarch64-apple-darwin.tar.gz"):
+            extra = assets / name
+            extra.write_bytes(b"synthetic\n")
+            with self.assertRaisesRegex(ValueError, "exactly the release payloads"):
+                verified_assets(assets, "0.1.0")
+            (assets / MANIFEST).write_bytes(original + checksum(extra.name, extra.read_bytes()))
+            with self.assertRaisesRegex(ValueError, "exactly the release payloads"):
+                verified_assets(assets, "0.1.0")
+            extra.unlink()
 
     def test_release_verification_rejects_missing_or_duplicate_manifest_entries(self):
         self.assemble()
@@ -184,15 +246,16 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(
             set(verified_assets(assets, "0.1.0", with_provenance=True)), set(assets.iterdir()),
         )
+        self.assertEqual(len(tuple(assets.iterdir())), 9)
 
-        for suffix in ("tar.gz", "cdx.json"):
-            attachment = assets / f"zorki-0.1.0-{LINUX}.{suffix}"
+        for name in (f"zorki-0.1.0-{LINUX}.tar.gz", f"zorki-0.1.0-{LINUX}.cdx.json", source_name("0.1.0")):
+            attachment = assets / name
             original = attachment.read_bytes()
-            with self.subTest(suffix=suffix, mutation="replacement"):
+            with self.subTest(attachment=name, mutation="replacement"):
                 attachment.write_bytes(b"synthetic replacement")
                 with self.assertRaisesRegex(ValueError, "checksums or manifest entries"):
                     verified_assets(assets, "0.1.0", with_provenance=True)
-            with self.subTest(suffix=suffix, mutation="removal"):
+            with self.subTest(attachment=name, mutation="removal"):
                 attachment.unlink()
                 with self.assertRaisesRegex(ValueError, "exactly the release payloads"):
                     verified_assets(assets, "0.1.0", with_provenance=True)
@@ -211,15 +274,22 @@ class ReleaseTests(unittest.TestCase):
         self.assemble()
         assets = self.output / "assets"
         formula = (self.output / "Formula/zorki.rb").read_text()
-        for system, arch, target in (
-            ("macos", "arm", "aarch64-apple-darwin"),
-            ("macos", "intel", "x86_64-apple-darwin"),
-            ("linux", "arm", "aarch64-unknown-linux-gnu"),
-            ("linux", "intel", "x86_64-unknown-linux-gnu"),
+        default = formula.split('\n  license "Apache-2.0"', 1)[0]
+        linux = formula.split("\n  on_linux do\n", 1)[1].split("\n  end", 1)[0]
+        source = assets / source_name("0.1.0")
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        self.assertEqual([line.strip() for line in default.splitlines() if line.startswith(("  url ", "  sha256 "))], [
+            f'url "https://github.com/zorki-labs/zorki/releases/download/v0.1.0/{source.name}"',
+            f'sha256 "{digest}"',
+        ])
+        self.assertEqual(formula.count('depends_on "rust"'), 1)
+        self.assertIn('\n  on_macos do\n    depends_on "rust" => :build\n  end\n', formula)
+        for arch, target in (
+            ("arm", "aarch64-unknown-linux-gnu"),
+            ("intel", "x86_64-unknown-linux-gnu"),
         ):
-            with self.subTest(system=system, arch=arch):
-                os_block = formula.split(f"  on_{system} do\n", 1)[1].split("\n  end", 1)[0]
-                arch_block = os_block.split(f"    on_{arch} do\n", 1)[1].split("\n    end", 1)[0]
+            with self.subTest(arch=arch):
+                arch_block = linux.split(f"    on_{arch} do\n", 1)[1].split("\n    end", 1)[0]
                 archive = assets / f"zorki-0.1.0-{target}.tar.gz"
                 digest = hashlib.sha256(archive.read_bytes()).hexdigest()
                 self.assertEqual([line.strip() for line in arch_block.splitlines()], [
@@ -230,7 +300,7 @@ class ReleaseTests(unittest.TestCase):
     def test_homebrew_checks_system_glibc_before_install_and_asserts_demo_evidence(self):
         self.assemble()
         formula = (self.output / "Formula/zorki.rb").read_text()
-        self.assertLess(formula.index("require_system_glibc if OS.linux?"), formula.index("bin.install"))
+        self.assertLess(formula.index("      require_system_glibc\n"), formula.index("bin.install"))
         self.assertIn("system glibc 2.34 or later", formula)
         self.assertIn("unsetenv_others: true", formula)
         test = formula.split("  test do\n", 1)[1].split("\n  end", 1)[0]

@@ -2,47 +2,77 @@
 """Assemble verified release assets and a Homebrew formula for review."""
 
 import argparse
+import hashlib
 from pathlib import Path
+import subprocess
 import tarfile
 import tempfile
 import zlib
 
-from archive import TARGETS, read_regular, verify
-from assets import MANIFEST, STABLE_VERSION, asset_names, checksum_manifest, payload_paths
+from archive import ROOT, TARGETS, read_regular, verify
+from assets import BINARY_TARGETS, MANIFEST, STABLE_VERSION, asset_names, checksum_manifest, payload_paths, source_name
 from linux_abi import GLIBC_FLOOR, LINUX_LOADERS
 from sbom import SBOM_LIMIT, artifact_metadata, decode_sbom, load_validator
+from source import export_source
 
 
 HOMEPAGE = "https://github.com/zorki-labs/zorki"
 
 
-def formula(version, archives):
+def formula(version, assets):
+    def download(name, indent):
+        digest = hashlib.sha256(read_regular(assets / name)).hexdigest()
+        return (
+            f'{indent}url "{HOMEPAGE}/releases/download/v{version}/{name}"',
+            f'{indent}sha256 "{digest}"',
+        )
+
     lines = [
         'require "English"',
         "",
         "class Zorki < Formula",
         '  desc "Inspect Agent Skills, scripts, and MCP configurations"',
         f'  homepage "{HOMEPAGE}"',
+        *download(source_name(version), "  "),
         '  license "Apache-2.0"',
+        "",
+        "  on_macos do",
+        '    depends_on "rust" => :build',
+        "  end",
+        "",
+        "  on_linux do",
     ]
-    for selector, system, arm in (("macos", "Darwin", "arm64"), ("linux", "Linux", "aarch64")):
-        lines.extend(("", f"  on_{selector} do"))
-        for architecture, machine in (("arm", arm), ("intel", "x86_64")):
-            name, digest = archives[TARGETS[(system, machine)]]
-            lines.extend((
-                f"    on_{architecture} do",
-                f'      url "{HOMEPAGE}/releases/download/v{version}/{name}"',
-                f'      sha256 "{digest}"',
-                "    end",
-            ))
-        lines.append("  end")
+    for architecture, machine in (("arm", "aarch64"), ("intel", "x86_64")):
+        name, _, _ = asset_names(version, TARGETS[("Linux", machine)])
+        lines.extend((f"    on_{architecture} do", *download(name, "      "), "    end"))
     lines.extend((
+        "  end",
+        "",
+        "  deny_network_access!",
+        "",
+        "  def fetch",
+        '    system "cargo", "fetch", *std_cargo_fetch_args if OS.mac?',
+        "  end",
         "",
         "  def install",
-        "    require_system_glibc if OS.linux?",
-        '    bin.install "zorki"',
-        '    doc.install "README.md", "LICENSE", "THIRD-PARTY-LICENSES", "RUST-STANDARD-LIBRARY-COPYRIGHT.html"',
-        '    pkgshare.install "example"',
+        "    if OS.mac?",
+        '      ENV["RUSTC"] = (formula_opt_bin("rust")/"rustc").to_s',
+        '      system "cargo", "install", *std_cargo_args(path: "crates/zorki")',
+        '      system "/usr/bin/python3", "tools/distribution/archive.py", "homebrew-notices", "zorki-notices"',
+        '      doc.install "tools/distribution/pilot-readme.md" => "README.md"',
+        '      doc.install "LICENSE", "zorki-notices/THIRD-PARTY-LICENSES",',
+        '                  "zorki-notices/RUST-STANDARD-LIBRARY-COPYRIGHT.html"',
+        "",
+        '      fixtures = buildpath/"crates/zorki/tests/fixtures/packages"',
+        '      example = pkgshare/"example/report-format"',
+        '      example.install fixtures/"report-format.md" => "SKILL.md"',
+        '      (example/"scripts").install fixtures/"network.txt" => "format.py"',
+        "    else",
+        "      require_system_glibc",
+        '      bin.install "zorki"',
+        '      doc.install "README.md", "LICENSE", "THIRD-PARTY-LICENSES", "RUST-STANDARD-LIBRARY-COPYRIGHT.html"',
+        '      pkgshare.install "example"',
+        "    end",
         "  end",
         "",
         "  test do",
@@ -73,8 +103,8 @@ def formula(version, archives):
         '    end',
         f'    return if version && Version.new(version) >= Version.new("{GLIBC_FLOOR}")',
         "",
-        f'    odie "Zorki requires system glibc {GLIBC_FLOOR} or later on Linux '
-        '(detected #{version || "unknown"})."',
+        '    version ||= "unknown"',
+        f'    odie "Zorki requires system glibc {GLIBC_FLOOR} or later on Linux (detected #{{version}})."',
         "  end",
         "end",
     ))
@@ -111,14 +141,13 @@ def stage_target(source, assets, version, target, validator):
     if any(component.get("version") != version for component in core_components):
         raise ValueError(f"The SBOM for {target} must record zorki-core version {version}.")
     (assets / sbom_name).write_bytes(sbom)
-    return archive_name, digest
 
 
-def assemble(source, output, version, *, validator):
+def assemble(source, output, version, *, validator, repository, commit):
     if not STABLE_VERSION.fullmatch(version):
         raise ValueError("Use a stable Cargo version such as 0.1.0.")
-    if {entry.name for entry in source.iterdir()} != {f"native-{target}" for target in TARGETS.values()}:
-        raise ValueError("Expected one native build artifact for each release target.")
+    if source.is_symlink() or {entry.name for entry in source.iterdir()} != {f"native-{target}" for target in BINARY_TARGETS}:
+        raise ValueError("Expected only the native Linux build artifacts for the release.")
     if output.exists() or output.is_symlink():
         raise ValueError("The release staging directory must be new.")
 
@@ -126,14 +155,14 @@ def assemble(source, output, version, *, validator):
         staged = Path(temp) / "prepared"
         assets = staged / "assets"
         assets.mkdir(parents=True)
-        archives = {}
-        for target in sorted(TARGETS.values()):
-            archives[target] = stage_target(source / f"native-{target}", assets, version, target, validator)
+        for target in BINARY_TARGETS:
+            stage_target(source / f"native-{target}", assets, version, target, validator)
+        (assets / source_name(version)).write_bytes(export_source(repository, version, commit))
         (assets / MANIFEST).write_bytes(checksum_manifest(payload_paths(assets, version)))
 
         tap = staged / "Formula"
         tap.mkdir()
-        (tap / "zorki.rb").write_text(formula(version, archives), encoding="utf-8")
+        (tap / "zorki.rb").write_text(formula(version, assets), encoding="utf-8")
         staged.rename(output)
 
 
@@ -143,10 +172,12 @@ def main():
     parser.add_argument("--inputs", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--schema-dir", type=Path, required=True)
+    parser.add_argument("--source-commit", required=True)
     args = parser.parse_args()
     try:
-        assemble(args.inputs, args.output, args.version, validator=load_validator(args.schema_dir))
-    except (OSError, EOFError, ValueError, tarfile.TarError, zlib.error) as error:
+        assemble(args.inputs, args.output, args.version, validator=load_validator(args.schema_dir),
+                 repository=ROOT, commit=args.source_commit)
+    except (OSError, EOFError, ValueError, subprocess.SubprocessError, tarfile.TarError, zlib.error) as error:
         parser.exit(1, f"zorki release: {error}\n")
 
 

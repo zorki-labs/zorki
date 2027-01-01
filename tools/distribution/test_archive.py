@@ -396,7 +396,7 @@ class BuildTests(unittest.TestCase):
                         cwd=root, env=env, capture_output=True, timeout=30,
                     )
                     self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
-                    self.assertEqual(pilot.read_build_sysroot(work / "rustc-sysroot"), expected)
+                self.assertEqual(pilot.build_sysroot((work / "rustc-sysroot").read_bytes()), expected)
 
     def test_wrong_target_is_rejected_before_cargo(self):
         other = next(target for target in TARGETS.values() if target != HOST)
