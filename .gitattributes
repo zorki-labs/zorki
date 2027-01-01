@@ -2,8 +2,8 @@
 /LICENSE text eol=lf
 
 # The detection benchmark hashes these fixture bytes.
-packages/core/tests/fixtures/detection-quality/v1/inputs.json text eol=lf
-packages/core/tests/fixtures/detection-quality/v1/labels.json text eol=lf
-packages/core/tests/fixtures/detection-quality/v1/report-format.md text eol=lf
-packages/core/tests/fixtures/detection-quality/v1/neutral.txt text eol=lf
-packages/core/tests/fixtures/detection-quality/v1/network.txt text eol=lf
+crates/zorki-core/tests/fixtures/detection-quality/v1/inputs.json text eol=lf
+crates/zorki-core/tests/fixtures/detection-quality/v1/labels.json text eol=lf
+crates/zorki-core/tests/fixtures/detection-quality/v1/report-format.md text eol=lf
+crates/zorki-core/tests/fixtures/detection-quality/v1/neutral.txt text eol=lf
+crates/zorki-core/tests/fixtures/detection-quality/v1/network.txt text eol=lf

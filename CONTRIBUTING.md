@@ -55,7 +55,7 @@ development validator. Run the command once without `--offline` to prepare
 its dependencies if the cache is empty.
 
 ```sh
-uv run --offline --python 3.13 --script apps/cli/tests/inspect_json_schema.py --cli target/cli/release/zorki
+uv run --offline --python 3.13 --script crates/zorki/tests/inspect_json_schema.py --cli target/cli/release/zorki
 ```
 
 With the native [pilot archive](#local-pilot-archives) built and Python
@@ -123,7 +123,7 @@ directory with spaces, a fresh home and an empty executable search path.
 python3 tools/distribution/test_archive.py
 python3 tools/distribution/check.py "target/dist/$package/$package.tar.gz" \
   --reports-to /tmp/zorki-pilot-reports
-uv run --offline --python 3.13 --script apps/cli/tests/inspect_json_schema.py \
+uv run --offline --python 3.13 --script crates/zorki/tests/inspect_json_schema.py \
   --report /tmp/zorki-pilot-reports/inspect.json --exit-status 0
 ```
 
@@ -140,7 +140,7 @@ For an offline source installation check, select a new user-owned root.
 
 ```sh
 install_root=$(mktemp -d)
-cargo install --locked --offline --path apps/cli --root "$install_root"
+cargo install --locked --offline --path crates/zorki --root "$install_root"
 "$install_root/bin/zorki" --version
 cargo uninstall --root "$install_root" zorki
 ```
@@ -306,7 +306,7 @@ Fetching build dependencies is separate from running the installed product.
 
 ## Core public API
 
-[The reference](packages/core/api/public-api.txt) lists reachable items from
+[The reference](crates/zorki-core/api/public-api.txt) lists reachable items from
 `zorki-core`, including fields, re-exports, methods and implementations.
 MCP callers can handle repeated keys through `zorki_core::mcp::ErrorKind::DuplicateJsonKey`.
 The inventory uses `cargo-public-api` 0.53.0, `nightly-2026-12-01` and
@@ -326,7 +326,7 @@ rustup target add aarch64-apple-darwin --toolchain nightly-2026-12-01
 Check the reference and review any reported diff.
 
 ```sh
-sh packages/core/api/check.sh check
+sh crates/zorki-core/api/check.sh check
 ```
 
 After approving an intentional API change, regenerate the reference and
@@ -334,6 +334,6 @@ review the resulting Git diff. The script replaces the reference only after
 the generator succeeds and emits a nonempty listing.
 
 ```sh
-sh packages/core/api/check.sh update
-git diff -- packages/core/api/public-api.txt
+sh crates/zorki-core/api/check.sh update
+git diff -- crates/zorki-core/api/public-api.txt
 ```

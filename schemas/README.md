@@ -40,7 +40,7 @@ with its directory.
   trap 'rm -f -- "$report"' 0
   inspect_status=0
   sh examples/demo.sh json > "$report" || inspect_status=$?
-  uv run --offline --python 3.13 --script apps/cli/tests/inspect_json_schema.py \
+  uv run --offline --python 3.13 --script crates/zorki/tests/inspect_json_schema.py \
     --report "$report" --exit-status "$inspect_status"
 )
 ```
@@ -179,7 +179,7 @@ Build and generate the complete and partial documents locally.
 
 ```sh
 cargo build --release --locked --offline --target-dir target/cli -p zorki
-uv run --offline --python 3.13 --script apps/cli/tests/inspect_json_schema.py \
+uv run --offline --python 3.13 --script crates/zorki/tests/inspect_json_schema.py \
   --cli target/cli/release/zorki --examples-dir target/inspect-json/examples
 ```
 

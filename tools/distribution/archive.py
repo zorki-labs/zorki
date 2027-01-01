@@ -264,7 +264,7 @@ def write_archive(path, work, package, payloads):
     staged = work / package
     for directory in DIRECTORIES:
         (staged / directory).mkdir()
-    fixtures = ROOT / "apps/cli/tests/fixtures/packages"
+    fixtures = ROOT / "crates/zorki/tests/fixtures/packages"
     sources = {
         "README.md": ROOT / "tools/distribution/pilot-readme.md",
         "example/report-format/SKILL.md": fixtures / "report-format.md",
@@ -316,7 +316,7 @@ def release_metadata(target):
         cwd=ROOT,
     ))
     for package in metadata["packages"]:
-        if package["manifest_path"] == str(ROOT / "apps/cli/Cargo.toml"):
+        if package["manifest_path"] == str(ROOT / "crates/zorki/Cargo.toml"):
             return metadata, package
     raise ValueError("Cargo metadata did not include the Zorki application.")
 

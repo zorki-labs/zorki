@@ -409,7 +409,7 @@ class BuildTests(unittest.TestCase):
             sha.write_bytes(checksum(archive.name, archive.read_bytes()))
             original = sha.read_bytes()
             metadata = json.dumps({"packages": [{
-                "version": "0.1.0", "manifest_path": str(root / "apps/cli/Cargo.toml"),
+                "version": "0.1.0", "manifest_path": str(root / "crates/zorki/Cargo.toml"),
             }]})
             home = root / "Home"
             home.mkdir()

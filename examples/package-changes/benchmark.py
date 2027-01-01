@@ -12,7 +12,7 @@ import tempfile
 import time
 
 
-FIXTURES = Path(__file__).resolve().parents[2] / "apps/cli/tests/fixtures/packages"
+FIXTURES = Path(__file__).resolve().parents[2] / "crates/zorki/tests/fixtures/packages"
 MANIFEST = (FIXTURES / "report-format.md").read_bytes()
 NEUTRAL = (FIXTURES / "neutral.txt").read_bytes()
 NETWORK = (FIXTURES / "network.txt").read_bytes()

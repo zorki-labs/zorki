@@ -3,7 +3,7 @@ set -eu
 
 case "${1-}" in
     check|update) mode=$1 ;;
-    *) printf '%s\n' 'Usage: sh packages/core/api/check.sh check|update' >&2; exit 2 ;;
+    *) printf '%s\n' 'Usage: sh crates/zorki-core/api/check.sh check|update' >&2; exit 2 ;;
 esac
 
 api_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)

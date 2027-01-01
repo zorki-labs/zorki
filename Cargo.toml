@@ -1,6 +1,6 @@
 [workspace]
-members = ["apps/cli", "packages/core"]
-default-members = ["apps/cli"]
+members = ["crates/zorki", "crates/zorki-core"]
+default-members = ["crates/zorki"]
 resolver = "3"
 
 [workspace.package]

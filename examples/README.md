@@ -33,7 +33,7 @@ For a downstream merge request job, see the [GitLab CI pilot](gitlab-ci/README.m
 
 ## What changed in a Skill update?
 
-The runner snapshots a [local formatter](../apps/cli/tests/fixtures/packages/),
+The runner snapshots a [local formatter](../crates/zorki/tests/fixtures/packages/),
 then replaces its one Python file and compares with the snapshot.
 
 ```text
@@ -49,7 +49,7 @@ output and a coverage gap.
 
 ## What evidence does a skipped file leave?
 
-The runner captures the formatter with its [network script](../apps/cli/tests/fixtures/packages/network.txt).
+The runner captures the formatter with its [network script](../crates/zorki/tests/fixtures/packages/network.txt).
 It moves the file and leaves a symbolic link at its previous path.
 
 ```text
@@ -66,7 +66,7 @@ checking the expected reason. Unexpected failures propagate.
 ## What can a Skill do before I install it?
 
 `inspect` selects one copy of the formatter with its network script. The
-[reference report](../apps/cli/tests/fixtures/inspect/formatter.txt) includes
+[reference report](../crates/zorki/tests/fixtures/inspect/formatter.txt) includes
 both `0 security findings` and `CAP-001  Network access` at
 `scripts/format.py:2`. CAP describes an observed operation. SKL identifies
 a review rule match. Check what the script would contact before installing
@@ -74,24 +74,24 @@ the package. A static match leaves execution and data transfer unknown.
 
 ## What did script analysis add?
 
-Both reviews use the same [formatter and network script](../apps/cli/tests/fixtures/packages/).
+Both reviews use the same [formatter and network script](../crates/zorki/tests/fixtures/packages/).
 The first reports `Companion scripts         Not analyzed`. The
-[package review](../apps/cli/tests/fixtures/packages/network-report.txt)
+[package review](../crates/zorki/tests/fixtures/packages/network-report.txt)
 adds `CAP-001  Network access · report-format` and
 `No matching direct instruction detected`. Ask the author to explain the
 network operation in the manifest and verify the cited code.
 
 ## Do the user and project copies agree?
 
-The [two lint-basics manifests](../apps/cli/tests/fixtures/review/) share a
-name. The [review report](../apps/cli/tests/fixtures/review/changed.txt) puts
+The [two lint-basics manifests](../crates/zorki/tests/fixtures/review/) share a
+name. The [review report](../crates/zorki/tests/fixtures/review/changed.txt) puts
 SKL-002 at `.agents/skills/lint-basics/SKILL.md:5` and groups the distinct
 bodies under SKL-003. Compare both files and decide which copy you intended
 to use. The assistant's selection remains unknown.
 
 ## What can I find with zero MCP servers?
 
-`list -v` reads a [project with three Skills and a lock file](../apps/cli/tests/fixtures/inventory/project/).
+`list -v` reads a [project with three Skills and a lock file](../crates/zorki/tests/fixtures/inventory/project/).
 Look for these fields in the inventory.
 
 ```text
@@ -137,7 +137,7 @@ The development validator uses uv with its dependencies in the local cache.
   trap 'rm -f -- "$report"' 0
   inspect_status=0
   sh examples/demo.sh json > "$report" || inspect_status=$?
-  uv run --offline --python 3.13 --script apps/cli/tests/inspect_json_schema.py \
+  uv run --offline --python 3.13 --script crates/zorki/tests/inspect_json_schema.py \
     --report "$report" --exit-status "$inspect_status"
 )
 ```

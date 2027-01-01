@@ -22,7 +22,7 @@ import yaml
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-FIXTURES = REPO / "apps/cli/tests/fixtures/packages"
+FIXTURES = REPO / "crates/zorki/tests/fixtures/packages"
 MANIFEST = (FIXTURES / "report-format.md").read_bytes()
 NETWORK = (FIXTURES / "network.txt").read_bytes()
 MAIN_SKILL = ".agents/skills/report-format"

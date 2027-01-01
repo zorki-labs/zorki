@@ -14,7 +14,7 @@ script or an MCP server.
 You need stable Rust 1.91 or later. Run this from a checkout of the repository.
 
 ```sh
-cargo install --locked --path apps/cli
+cargo install --locked --path crates/zorki
 zorki --version
 ```
 

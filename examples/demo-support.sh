@@ -14,7 +14,7 @@ resolve_binary() {
 }
 
 prepare_workspace() {
-    fixtures="$repo/apps/cli/tests/fixtures"
+    fixtures="$repo/crates/zorki/tests/fixtures"
     umask 077
     temporary_parent=$(CDPATH='' cd -- "${TMPDIR:-/tmp}" && pwd -P)
     temporary=$(mktemp -d "$temporary_parent/zorki-demo.XXXXXXXX")
