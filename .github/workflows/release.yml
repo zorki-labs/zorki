@@ -211,6 +211,7 @@ jobs:
   draft:
     name: Create the release draft
     needs: attest
+    if: inputs.prepare_draft && inputs.candidate_sha == github.sha && github.repository == 'zorki-labs/zorki' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:
@@ -230,32 +231,10 @@ jobs:
           name: release-provenance
           path: provenance
       - name: Verify provenance and create the draft on the built commit
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GIT_TERMINAL_PROMPT: "0"
-        run: |
-          bundle=provenance/zorki-build-provenance.sigstore.json
-          paths=$(python3 tools/distribution/assets.py --version "$RELEASE_VERSION" assets)
-          gh attestation verify assets/SHA256SUMS --bundle "$bundle" \
-            --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
-            --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
-
-          tag="v$RELEASE_VERSION"
-          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
-          if grep -Fxq "$tag" <<< "$releases"; then
-            echo "A release already exists for $tag. Review it before retrying." >&2
-            exit 1
-          fi
-
-          mapfile -t attachments <<< "$paths"
-          attachments+=("$bundle")
-          gh auth setup-git --hostname github.com
-          sh tools/distribution/check_tag.sh --allow-missing "$tag" "$GITHUB_SHA" origin
-          gh release create "$tag" "${attachments[@]}" --repo "$GITHUB_REPOSITORY" \
-            --draft --target "$GITHUB_SHA" --title "ZORKI $tag" --generate-notes
-          tagged_commit=$(sh tools/distribution/check_tag.sh --allow-missing "$tag" "$GITHUB_SHA" origin)
-          expected=$(printf '%s\n' "${attachments[@]}" | jq -Rsc 'split("\n") | map(select(length > 0) | split("/")[-1]) | sort')
-          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,tagName,targetCommitish,assets \
-            | jq -e --arg sha "$GITHUB_SHA" --arg tag "$tag" --arg tagged "$tagged_commit" --argjson expected "$expected" \
-              '.isDraft and .tagName == $tag and ($tagged == $sha or .targetCommitish == $sha) and ([.assets[].name] | sort) == $expected'
+          PREPARE_DRAFT: ${{ inputs.prepare_draft }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          REVIEWED_MANIFEST: ${{ inputs.manifest_sha256 }}
+        run: python3 tools/distribution/draft.py --assets assets --bundle provenance/zorki-build-provenance.sigstore.json
