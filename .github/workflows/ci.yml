@@ -100,24 +100,23 @@ jobs:
           uv run --no-project --python 3.13 --with-requirements integrations/ci/requirements.txt python --version
           python3 tools/distribution/sbom.py --fetch-schemas "$RUNNER_TEMP/cyclonedx-1.6"
       - name: Test the packaging and release tools
-        run: |
-          python3 tools/distribution/test_archive.py
-          export ZORKI_CYCLONEDX_SCHEMA_DIR="$RUNNER_TEMP/cyclonedx-1.6"
-          uv run --offline --no-project --python 3.13 --with-requirements integrations/ci/requirements.txt \
-            python tools/distribution/test_release.py
+        run: >-
+          ZORKI_CYCLONEDX_SCHEMA_DIR="$RUNNER_TEMP/cyclonedx-1.6"
+          uv run --offline --no-project --python 3.13 --with-requirements integrations/ci/requirements.txt
+          python -m unittest discover -s tools/distribution
       - name: Build and verify the native archive
-        run: |
-          python3 tools/distribution/archive.py build > "$RUNNER_TEMP/zorki-archive-paths"
-          archive=$(head -n 1 "$RUNNER_TEMP/zorki-archive-paths")
-          sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- \
-            /usr/bin/python3 tools/distribution/check.py "$archive"
-          python3 tools/distribution/archive.py verify "$archive" --extract-to "$RUNNER_TEMP/zorki-extracted"
+        id: package
+        run: >-
+          python3 tools/distribution/native.py --extract "$RUNNER_TEMP/zorki-extracted"
+          --github-output "$GITHUB_OUTPUT"
       - name: Check JSON v1 and the GitLab pilot
+        env:
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+          CLI: ${{ steps.package.outputs.cli }}
         run: |
-          archive=$(head -n 1 "$RUNNER_TEMP/zorki-archive-paths")
           uv run --offline --python 3.13 --script crates/zorki/tests/inspect_json_schema.py \
-            --cli "$RUNNER_TEMP/zorki-extracted/$(basename "$archive" .tar.gz)/zorki"
-          uv run --offline --python 3.13 --script examples/gitlab-ci/check.py --archive "$archive"
+            --cli "$CLI"
+          uv run --offline --python 3.13 --script examples/gitlab-ci/check.py --archive "$ARCHIVE"
 
   detection-quality:
     name: Detection quality

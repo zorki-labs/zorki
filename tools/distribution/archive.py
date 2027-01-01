@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Build or verify a native Zorki CLI archive."""
 
+from __future__ import annotations
+
 import argparse
+from dataclasses import dataclass
 import gzip
 import hashlib
 import io
@@ -58,6 +61,17 @@ FILE_MODES = {
 }
 # The current archive contains only a small CLI and two tiny fixtures.
 MAX_BYTES = 32 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class ArchivePaths:
+    archive: Path
+    checksum: Path
+    sbom: Path | None
+
+    def files(self):
+        pair = (self.archive, self.checksum)
+        return (*pair, self.sbom) if self.sbom is not None else pair
 
 
 def read_regular(path, limit=MAX_BYTES, *, single_link=True):
@@ -353,10 +367,15 @@ def homebrew_notices(destination):
         (destination / name).write_bytes(contents)
 
 
-def build(requested_target, *, sbom=False):
+def native_target(requested_target=None):
     target = TARGETS.get((platform.system(), platform.machine()))
     if target is None or requested_target not in (None, target):
         raise ValueError("Build on the matching ARM64 or x86-64 macOS or Linux host.")
+    return target
+
+
+def build(requested_target, *, sbom=False):
+    target = native_target(requested_target)
     project_license = read_regular(ROOT / PROJECT_LICENSE)
     check_project_license(project_license)
     metadata, application = release_metadata(target)
@@ -415,10 +434,11 @@ def build(requested_target, *, sbom=False):
                 render_sbom(metadata, application, target, hashlib.sha256(data).hexdigest()),
             )
         published = publish_pair(output, work, package, pair)
-    print(published / archive_name)
-    print(published / sha_file.name)
-    if sbom:
-        print(published / f"{package}.cdx.json")
+    return ArchivePaths(
+        published / archive_name,
+        published / sha_file.name,
+        published / f"{package}.cdx.json" if sbom else None,
+    )
 
 
 def main():
@@ -437,7 +457,8 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "build":
-            build(args.target, sbom=args.sbom)
+            for path in build(args.target, sbom=args.sbom).files():
+                print(path)
         elif args.command == "homebrew-notices":
             homebrew_notices(args.destination)
         else:

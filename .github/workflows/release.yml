@@ -69,7 +69,6 @@ jobs:
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update \
             --component rust-docs --component rustfmt --component clippy
-          test "$(rustc -vV | sed -n 's/^host: //p')" = "$TARGET"
           cargo_version=$(cargo metadata --locked --offline --no-deps --format-version 1 \
             | jq -er '.packages[] | select(.name == "zorki") | .version')
           test "$cargo_version" = "$RELEASE_VERSION"
@@ -82,32 +81,11 @@ jobs:
           python3 tools/distribution/test_archive.py
       - name: Package and smoke-test the CLI with networking disabled
         id: package
-        shell: bash
-        run: |
-          is_public_binary=$(PYTHONPATH=tools/distribution python3 -c \
-            'import sys; from assets import BINARY_TARGETS; print("yes" if sys.argv[1] in BINARY_TARGETS else "no")' "$TARGET")
-          options=(--target "$TARGET")
-          if [[ "$is_public_binary" == yes ]]; then
-            options+=(--sbom)
-          fi
-          python3 tools/distribution/archive.py build "${options[@]}"
-          package="zorki-$RELEASE_VERSION-$TARGET"
-          directory="target/dist/$package"
-          archive="$directory/$package.tar.gz"
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- \
-              /usr/bin/python3 tools/distribution/check.py "$archive"
-          else
-            sandbox-exec -p '(version 1) (allow default) (deny network*)' \
-              python3 tools/distribution/check.py "$archive"
-          fi
-          if [[ "$is_public_binary" == yes ]]; then
-            mkdir native-assets
-            cp "$archive" "$archive.sha256" "$directory/$package.cdx.json" native-assets/
-          fi
-          printf 'is_public_binary=%s\n' "$is_public_binary" >> "$GITHUB_OUTPUT"
+        run: >-
+          python3 tools/distribution/native.py --target "$TARGET" --stage native-assets
+          --github-output "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: steps.package.outputs.is_public_binary == 'yes'
+        if: steps.package.outputs.upload == 'yes'
         with:
           name: native-${{ matrix.target }}
           path: native-assets/
