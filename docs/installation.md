@@ -50,16 +50,33 @@ If you received a pilot archive, get its expected SHA-256 through the same
 trusted channel as the published checksum. A match verifies the archive
 against that checksum. Run these commands from the directory containing the
 archive and its adjacent `.sha256` file. Select the package for your system.
+The checksum file must contain one entry naming that exact archive.
 
 ```sh
 package=zorki-0.1.0-aarch64-apple-darwin
 # For Linux ARM64 use package=zorki-0.1.0-aarch64-unknown-linux-gnu
 archive="$package.tar.gz"
-case "$(uname -s)" in
-  Darwin) shasum -a 256 -c "$archive.sha256" ;;
-  Linux)  sha256sum --check "$archive.sha256" ;;
-  *)      false ;;
-esac && tar -tvzf "$archive"
+(
+  record=$(LC_ALL=C awk -v archive="$archive" '
+    NR == 1 {
+      separator = substr($0, 65, 2)
+      if ((separator == "  " || separator == " *") && substr($0, 67) == archive)
+        entry = $0
+    }
+    END {
+      if (NR != 1 || entry == "") exit 1
+      print entry
+    }
+  ' "$archive.sha256") || {
+    printf 'Expected one SHA-256 entry for %s.\n' "$archive" >&2
+    exit 1
+  }
+  case "$(uname -s)" in
+    Darwin) printf '%s\n' "$record" | shasum -a 256 -c ;;
+    Linux)  printf '%s\n' "$record" | sha256sum --check ;;
+    *)      false ;;
+  esac && tar -tvzf "$archive"
+)
 ```
 
 Check for one top-level package directory with `zorki`, `README.md`,

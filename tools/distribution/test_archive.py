@@ -101,6 +101,36 @@ class ArchiveTests(unittest.TestCase):
             verify(self.archive, self.destination)
         self.assertFalse(self.destination.exists())
 
+    @unittest.skipUnless(HOST, "A supported pilot platform is required.")
+    def test_recipient_instructions_check_the_archive_they_list(self):
+        guide = (pilot.ROOT / "docs/installation.md").read_text(encoding="utf-8")
+        section = guide.split("## Verify a pilot archive\n", 1)[1]
+        block = section.split("```sh\n", 1)[1].split("```", 1)[0]
+        package = f"zorki-0.1.0-{HOST}"
+        script = f"package={package}\n" + block.split("\n", 1)[1]
+
+        selected = self.root / f"{package}.tar.gz"
+        alternate = self.root / "zorki-0.1.1-aarch64-unknown-linux-gnu.tar.gz"
+        write_fixture_archive(selected)
+        write_fixture_archive(alternate)
+        sidecar = selected.with_name(selected.name + ".sha256")
+        expected = sidecar.read_bytes()
+        mismatched = alternate.with_name(alternate.name + ".sha256").read_bytes()
+        for record, accepted in (
+            (expected, True),
+            (expected.replace(b"  ", b" *", 1), True),
+            (mismatched, False),
+            (expected + mismatched, False),
+            (mismatched.replace(alternate.name.encode(), selected.name.encode()), False),
+        ):
+            with self.subTest(record=record):
+                sidecar.write_bytes(record)
+                result = subprocess.run(
+                    ["/bin/sh", "-c", script], cwd=self.root, capture_output=True,
+                )
+                self.assertEqual(result.returncode == 0, accepted, result)
+                self.assertEqual(f"{package}/README.md".encode() in result.stdout, accepted)
+
     def test_only_the_expected_ordinary_members_can_be_extracted(self):
         for invalid in (
             f"{PACKAGE}/._zorki", f"{PACKAGE}/README.md", f"{PACKAGE}/../escape", "/absolute",
