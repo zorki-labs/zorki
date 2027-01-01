@@ -5,6 +5,7 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+from string import Template
 import tarfile
 import tempfile
 import zlib
@@ -23,95 +24,20 @@ HOMEPAGE = "https://github.com/zorki-labs/zorki"
 
 
 def formula(version, assets):
-    def download(name, indent):
-        digest = file_digest(assets / name)
-        return (
-            f'{indent}url "{HOMEPAGE}/releases/download/v{version}/{name}"',
-            f'{indent}sha256 "{digest}"',
-        )
+    values = {"homepage": HOMEPAGE, "glibc_floor": GLIBC_FLOOR}
+    downloads = {"source": source_name(version)}
+    for label, machine in (("arm", "aarch64"), ("intel", "x86_64")):
+        target = TARGETS[("Linux", machine)]
+        downloads[label] = asset_names(version, target)[0]
+        values[f"{label}_loader"] = LINUX_LOADERS[target]
+    for label, name in downloads.items():
+        values[f"{label}_url"] = f"{HOMEPAGE}/releases/download/v{version}/{name}"
+        values[f"{label}_sha256"] = file_digest(assets / name)
 
-    lines = [
-        'require "English"',
-        "",
-        "class Zorki < Formula",
-        '  desc "Inspect Agent Skills, scripts, and MCP configurations"',
-        f'  homepage "{HOMEPAGE}"',
-        *download(source_name(version), "  "),
-        '  license "Apache-2.0"',
-        "",
-        "  on_macos do",
-        '    depends_on "rust" => :build',
-        "  end",
-        "",
-        "  on_linux do",
-    ]
-    for architecture, machine in (("arm", "aarch64"), ("intel", "x86_64")):
-        name, _, _ = asset_names(version, TARGETS[("Linux", machine)])
-        lines.extend((f"    on_{architecture} do", *download(name, "      "), "    end"))
-    lines.extend((
-        "  end",
-        "",
-        "  deny_network_access!",
-        "",
-        "  def fetch",
-        '    system "cargo", "fetch", *std_cargo_fetch_args if OS.mac?',
-        "  end",
-        "",
-        "  def install",
-        "    if OS.mac?",
-        '      ENV["RUSTC"] = (formula_opt_bin("rust")/"rustc").to_s',
-        '      system "cargo", "install", *std_cargo_args(path: "crates/zorki")',
-        '      system "/usr/bin/python3", "tools/distribution/archive.py", "homebrew-notices", "zorki-notices"',
-        '      doc.install "tools/distribution/pilot-readme.md" => "README.md"',
-        '      doc.install "LICENSE", "zorki-notices/THIRD-PARTY-LICENSES",',
-        '                  "zorki-notices/RUST-STANDARD-LIBRARY-COPYRIGHT.html"',
-        "",
-        '      fixtures = buildpath/"crates/zorki/tests/fixtures/packages"',
-        '      example = pkgshare/"example/report-format"',
-        '      example.install fixtures/"report-format.md" => "SKILL.md"',
-        '      (example/"scripts").install fixtures/"network.txt" => "format.py"',
-        "    else",
-        "      require_system_glibc",
-        '      bin.install "zorki"',
-        '      doc.install "README.md", "LICENSE", "THIRD-PARTY-LICENSES", "RUST-STANDARD-LIBRARY-COPYRIGHT.html"',
-        '      pkgshare.install "example"',
-        "    end",
-        "  end",
-        "",
-        "  test do",
-        '    cli = bin/"zorki"',
-        '    assert_equal "zorki #{version}", Utils.safe_popen_read(cli, "--version").strip',
-        '    example = (pkgshare/"example/report-format").realpath',
-        '    report = Utils.safe_popen_read(cli, "inspect", example, "--allow-redirected-output")',
-        '    assert_match "CAP-001", report',
-        '    assert_match "scripts/format.py:2", report',
-        '    assert_match "Coverage: Complete", report',
-        "  end",
-        "",
-        "  private",
-        "",
-        "  def require_system_glibc",
-        "    loader = if Hardware::CPU.arm?",
-        f'      "{LINUX_LOADERS["aarch64-unknown-linux-gnu"]}"',
-        "    else",
-        f'      "{LINUX_LOADERS["x86_64-unknown-linux-gnu"]}"',
-        "    end",
-        '    getconf = ["/usr/bin/getconf", "/bin/getconf"].find { |path| File.executable?(path) }',
-        "    if File.executable?(loader) && getconf",
-        "      # Query the system loader with an empty environment to bypass Homebrew's library paths.",
-        '      output = IO.popen([loader, getconf, "GNU_LIBC_VERSION"], err: File::NULL, unsetenv_others: true, &:read)',
-        "    end",
-        '    if output && $CHILD_STATUS.success?',
-        r'      version = output.match(/\Aglibc (\d+\.\d+(?:\.\d+)?)\s*\z/)&.[](1)',
-        '    end',
-        f'    return if version && Version.new(version) >= Version.new("{GLIBC_FLOOR}")',
-        "",
-        '    version ||= "unknown"',
-        f'    odie "Zorki requires system glibc {GLIBC_FLOOR} or later on Linux (detected #{{version}})."',
-        "  end",
-        "end",
-    ))
-    return "\n".join(lines) + "\n"
+    template = Template(read_regular(Path(__file__).with_name("zorki.rb.in")).decode("utf-8"))
+    if not template.is_valid() or set(template.get_identifiers()) != values.keys():
+        raise ValueError("The Homebrew template has invalid or unexpected placeholders.")
+    return template.substitute(values)
 
 
 def stage_target(source, assets, version, target, validator):

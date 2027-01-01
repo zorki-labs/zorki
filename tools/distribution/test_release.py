@@ -14,7 +14,8 @@ sys.dont_write_bytecode = True
 from archive import ROOT, checksum
 from assets import BINARY_TARGETS, MANIFEST, PROVENANCE, source_name, verified_assets
 from linux_abi import LINUX_LOADERS
-from release import assemble
+from preflight import verify_checkout
+from release import assemble, formula
 from sbom import load_validator, render_sbom
 from source import BUILD_INPUTS, export_source, verify_source
 from source_paths import PRIVATE_ROOTS, check_index, check_public_path
@@ -116,6 +117,13 @@ class ReleaseTests(unittest.TestCase):
     def assemble(self, *, reviewed=None):
         return assemble(self.incoming, self.output, "0.1.0", validator=self.validator,
                         repository=self.repository, commit=self.commit, reviewed=reviewed)
+
+    def test_preflight_binds_cargo_metadata_to_the_checked_out_commit(self):
+        verify_checkout(self.repository, "0.1.0", self.commit)
+        with self.assertRaisesRegex(ValueError, "checked-out commit"):
+            verify_checkout(self.repository, "0.1.0", "1" * 40)
+        with self.assertRaisesRegex(ValueError, "workspace version does not match"):
+            verify_checkout(self.repository, "0.1.1", self.commit)
 
     def test_draft_rebuild_requires_the_reviewed_manifest_and_formula(self):
         digests = self.assemble()
@@ -394,6 +402,13 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn('(pkgshare/"example/report-format").realpath', test)
         for marker in ("CAP-001", "scripts/format.py:2", "Coverage: Complete"):
             self.assertIn(f'assert_match "{marker}", report', test)
+
+    def test_homebrew_rejects_an_unresolved_template_placeholder(self):
+        self.assemble()
+        template = Path(__file__).with_name("zorki.rb.in").read_bytes()
+        with mock.patch("release.read_regular", return_value=template + b"${unknown}\n"):
+            with self.assertRaisesRegex(ValueError, "unexpected placeholders"):
+                formula("0.1.0", self.output / "assets")
 
 
 class ReleaseTagTests(unittest.TestCase):
