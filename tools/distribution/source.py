@@ -14,6 +14,7 @@ import zlib
 
 from archive import MAX_BYTES, ROOT, check_project_license, read_regular
 from assets import STABLE_VERSION, source_name
+from source_paths import check_public_path
 
 
 BUILD_INPUTS = {
@@ -26,7 +27,6 @@ BUILD_INPUTS = {
     "tools/distribution/archive.py", "tools/distribution/notices.py",
     "tools/distribution/pilot-readme.md",
 }
-LOCAL_ROOTS = {".agents", "AGENTS.md", "skills-lock.json", "target", "zorki-internal"}
 
 
 def git(repository, *arguments, data=None):
@@ -50,8 +50,7 @@ def source_tree(repository, commit):
         name = name.decode("utf-8")
         if kind not in (b"blob", b"tree") or mode not in (b"040000", b"100644", b"100755"):
             raise ValueError("Release source must contain only regular tracked files and directories.")
-        if name.split("/", 1)[0] in LOCAL_ROOTS:
-            raise ValueError("Release source contains tracked local workspace files.")
+        check_public_path(name)
         tree[name] = (0o40755 if kind == b"tree" else int(mode, 8), digest)
     if missing := sorted(BUILD_INPUTS - tree.keys()):
         raise ValueError(f"Release source lacks a required build input: {missing[0]}.")

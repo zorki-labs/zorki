@@ -104,6 +104,8 @@ jobs:
           ZORKI_CYCLONEDX_SCHEMA_DIR="$RUNNER_TEMP/cyclonedx-1.6"
           uv run --offline --no-project --python 3.13 --with-requirements integrations/ci/requirements.txt
           python -m unittest discover -s tools/distribution
+      - name: Check tracked source paths
+        run: python3 tools/distribution/source_paths.py
       - name: Build and verify the native archive
         id: package
         run: >-

@@ -17,6 +17,7 @@ from linux_abi import LINUX_LOADERS
 from release import assemble
 from sbom import load_validator, render_sbom
 from source import BUILD_INPUTS, export_source, verify_source
+from source_paths import PRIVATE_ROOTS, check_index, check_public_path
 from test_archive import HEADERS, LINUX, write_fixture_archive
 
 
@@ -165,6 +166,33 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "required build input: examples/codex/after.toml"):
             self.assemble()
         self.assertFalse(self.output.exists())
+
+    def test_source_guard_rejects_private_roots_in_the_index_and_export(self):
+        for root in PRIVATE_ROOTS:
+            with self.subTest(root=root), self.assertRaisesRegex(ValueError, "Tracked private root"):
+                check_public_path(root)
+        path = self.repository / ".idea/local.xml"
+        path.parent.mkdir()
+        path.write_text("synthetic private data")
+        self.git("add", ".idea")
+        with self.assertRaisesRegex(ValueError, r"Tracked private root.*\.idea"):
+            check_index(self.repository)
+        self.commit = self.commit_source()
+        with self.assertRaisesRegex(ValueError, r"Tracked private root.*\.idea"):
+            self.assemble()
+        self.assertFalse(self.output.exists())
+
+    def test_source_guard_preserves_public_docs_and_nested_synthetic_fixtures(self):
+        paths = ("docs/installation.md", "examples/.agents/skills/SKILL.md", "examples/skills-lock.json")
+        for relative in paths:
+            path = self.repository / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("synthetic public data")
+        self.git("add", ".")
+        check_index(self.repository)
+        self.commit = self.commit_source()
+        self.assemble()
+        verify_source(self.output / "assets" / source_name("0.1.0"), self.repository, "0.1.0", self.commit)
 
     def test_assembly_requires_only_the_two_native_linux_artifacts(self):
         darwin = self.incoming / "native-aarch64-apple-darwin"
