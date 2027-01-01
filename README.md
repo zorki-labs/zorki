@@ -1,4 +1,4 @@
-# ZORKI
+# Zorki
 
 **See what your AI agents can access.**
 
