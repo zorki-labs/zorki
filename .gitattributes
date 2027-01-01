@@ -1,6 +1,12 @@
 # Pilot verification checks the official license text byte for byte.
 /LICENSE text eol=lf
 
+# CLI tests compare reference output and documentation excerpts byte for byte.
+/README.md text eol=lf
+/docs/usage.md text eol=lf
+/examples/codex/expected-diff.txt text eol=lf
+/crates/zorki/tests/fixtures/** text=auto eol=lf
+
 # The detection benchmark hashes these fixture bytes.
 crates/zorki-core/tests/fixtures/detection-quality/v1/inputs.json text eol=lf
 crates/zorki-core/tests/fixtures/detection-quality/v1/labels.json text eol=lf
