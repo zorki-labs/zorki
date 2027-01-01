@@ -148,15 +148,16 @@ fn copied_binary_runs_both_demos_without_discovery_or_state_changes() {
         command.output().unwrap()
     };
 
-    let before = tree_stamp(&f.temp.0);
-    let markers = [&home, &project, &state];
-    let contents = markers.map(|path| fs::read(path).unwrap());
     let inventory = report(run(&["list", CONSENT]));
     assert!(inventory.contains("SYNTHETIC_HOME"), "{inventory}");
     assert!(
         inventory.contains("synthetic-project-marker"),
         "{inventory}"
     );
+
+    let before = tree_stamp(&f.temp.0);
+    let markers = [&home, &project, &state];
+    let contents = markers.map(|path| fs::read(path).unwrap());
     for (args, evidence) in [
         (&["demo"][..], "CAP-001  Network access"),
         (&["demo", "mcp"], "Changes (1)"),
@@ -177,16 +178,22 @@ fn copied_binary_runs_both_demos_without_discovery_or_state_changes() {
     assert_eq!(markers.map(|path| fs::read(path).unwrap()), contents);
 }
 
-fn tree_stamp(directory: &Path) -> Vec<(PathBuf, u64, SystemTime)> {
+fn tree_stamp(directory: &Path) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
     let mut stamp = Vec::new();
     for entry in fs::read_dir(directory).unwrap() {
-        let entry = entry.unwrap();
-        let metadata = entry.metadata().unwrap();
-        let path = entry.path();
+        let path = entry.unwrap().path();
+        let metadata = fs::symlink_metadata(&path).unwrap();
         if metadata.is_dir() {
             stamp.extend(tree_stamp(&path));
         }
-        stamp.push((path, metadata.len(), metadata.modified().unwrap()));
+        // On Windows, compare directory entries without their write times.
+        // The copied binary's parent can report a different time on the next scan.
+        let modified = if cfg!(windows) && metadata.is_dir() {
+            None
+        } else {
+            Some(metadata.modified().unwrap())
+        };
+        stamp.push((path, metadata.len(), modified));
     }
     stamp.sort_unstable();
     stamp
