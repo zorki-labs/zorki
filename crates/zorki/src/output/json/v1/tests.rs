@@ -385,7 +385,8 @@ fn the_largest_mixed_report_fits_the_ci_output_limit() {
     const LIMIT: usize = 24 * 1024 * 1024;
     assert!(
         include_str!("../../../../../../integrations/ci/adapter.py")
-            .contains("\nMAX_STDOUT = 24 * 1024 * 1024\n")
+            .lines()
+            .any(|line| line == "MAX_STDOUT = 24 * 1024 * 1024")
     );
     // A script path appears once per capability and once for a partial parse.
     let code = b"import os, subprocess\nfrom urllib.request import urlopen\nurlopen('https://docs.invalid')\nsubprocess.run(['ls'])\nopen('x', 'w')\nsubprocess.run(['pip', 'install', 'x'])\nos.environ['API_TOKEN']\nprint('unfinished\n";
