@@ -1,4 +1,4 @@
-# Zorki
+![Zorki](docs/assets/zorki-readme-cover.svg)
 
 **See what your AI agents can access.**
 
