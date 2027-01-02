@@ -112,9 +112,15 @@ pub(super) fn collect_review(
     }
 }
 
-pub(crate) fn review(plan: &ReviewPlan) -> (Inventory, ReviewReport) {
+pub(crate) fn review(
+    plan: &ReviewPlan,
+    scripts_started: impl FnOnce(usize),
+) -> (Inventory, ReviewReport) {
     let mut review = ReviewBuilder::default();
     let mut inputs = collect_review(&plan.discovery, &mut review, plan.packages);
+    if plan.packages {
+        scripts_started(inputs.inventory.skill_count());
+    }
     let files =
         inputs.collect_packages(|scanner, _, directory, budget| scanner.inspect(directory, budget));
     let report = review.finish(&inputs.inventory, inputs.links, files);

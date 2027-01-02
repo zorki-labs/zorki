@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use crate::terminal::Console;
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod local;
 #[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
@@ -23,11 +25,12 @@ pub(crate) fn run(
     project: Option<PathBuf>,
     user_only: bool,
     packages: bool,
+    console: Console,
 ) -> ExitCode {
-    match backend::run(action, project, user_only, packages) {
+    match backend::run(action, project, user_only, packages, console) {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("zorki: {error}");
+            console.error(error);
             ExitCode::FAILURE
         }
     }

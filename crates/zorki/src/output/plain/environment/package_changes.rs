@@ -28,6 +28,9 @@ pub(super) fn render(
     writeln!(out, "  {scope}")?;
     render_summary(out, packages)?;
     render_finding_summary(out, report)?;
+    if out.quiet() {
+        return super::coverage_summary(out, report, packages.limited());
+    }
     if report.partial() {
         render_comparison_gaps(out, report, labels)?;
         if packages.limited() {

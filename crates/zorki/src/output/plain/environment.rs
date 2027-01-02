@@ -55,6 +55,9 @@ pub(crate) fn render_changes(
         report.bodies_reviewed()
     )?;
     render_finding_summary(out, report)?;
+    if out.quiet() {
+        return coverage_summary(out, report, false);
+    }
     if report.partial() {
         render_comparison_gaps(out, report, labels)?;
     } else if report.skills().is_empty()
@@ -75,6 +78,21 @@ pub(crate) fn render_changes(
     writeln!(
         out,
         "\n  Static observations only. Execution and data transfer are unknown."
+    )
+}
+
+fn coverage_summary(out: &mut Text<'_>, report: &Changes<'_>, limited: bool) -> io::Result<()> {
+    let coverage = if report.partial() {
+        "Partial"
+    } else if limited {
+        "Limited"
+    } else {
+        "Complete"
+    };
+    writeln!(
+        out,
+        "  Coverage: {coverage} · {} coverage gaps",
+        report.gaps().len()
     )
 }
 

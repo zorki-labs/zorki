@@ -66,6 +66,23 @@ pub(crate) fn render_review(
             ),
         )?;
     }
+    if out.quiet() {
+        writeln!(out, "  Coverage: {:?}", report.coverage())?;
+        if let Some(summary) = summary {
+            writeln!(
+                out,
+                "  {} code capabilities to review · {} ambiguous candidates",
+                summary.observed_pairs(),
+                summary.ambiguous_pairs()
+            )?;
+        }
+        return writeln!(
+            out,
+            "  {} skipped entries · {} unverified links",
+            report.gaps().len(),
+            report.unverified_links()
+        );
+    }
     writeln!(out, "  Ruleset {} · {RULE_COUNT} rules", report.ruleset())?;
     if summary.is_some() {
         writeln!(out, "  Script analyzer {ANALYZER}")?;

@@ -51,6 +51,9 @@ pub(crate) fn render_summary(out: &mut Text<'_>, inventory: &Inventory) -> io::R
         }
         writeln!(out, "  Run 'zorki list' for source warnings.")?;
     }
+    if out.quiet() {
+        return Ok(());
+    }
     writeln!(
         out,
         "\n  zorki list              Show discovered sources and Skills\n  zorki review            Review Skill instructions\n  zorki inspect DIR       Inspect one local Skill before installation"
@@ -100,6 +103,9 @@ pub(crate) fn render_inventory(
         writeln!(out, "  Coverage  Partial. See source and Skill warnings.")?;
     }
 
+    if out.quiet() {
+        return writeln!(out, "  {} same-name groups", inventory.same_names().len());
+    }
     writeln!(out, "\nAssistant configurations")?;
     for candidate in inventory.assistants() {
         writeln!(

@@ -18,6 +18,9 @@ pub(crate) fn render_skill_demo(out: &mut Text<'_>, inspection: &Inspection) -> 
     let review = inspection.review();
     let findings = review.findings().len();
     out.heading(format_args!("ZORKI | Built-in Skill demo"))?;
+    if out.quiet() {
+        return quiet(out, inspection);
+    }
     wrapped(
         out,
         "  ",
@@ -55,6 +58,9 @@ pub(crate) fn render_inspect(
     let scripts = summary.inspected;
     let findings = review.findings().len();
     out.heading(format_args!("ZORKI | Inspect"))?;
+    if out.quiet() {
+        return quiet(out, inspection);
+    }
     wrapped(
         out,
         "  ",
@@ -155,6 +161,33 @@ pub(crate) fn render_inspect(
         "  ",
         "Static observations for manual review. Execution and data transfer remain unknown.",
     )
+}
+
+fn quiet(out: &mut Text<'_>, inspection: &Inspection) -> io::Result<()> {
+    let report = inspection.review();
+    let summary = inspection.summary();
+    out.line(
+        "  ",
+        &format!("Coverage: {}", coverage_label(report.coverage())),
+    )?;
+    out.line(
+        "  ",
+        &format!(
+            "{} bodies reviewed · {} scripts inspected",
+            report.bodies_reviewed(),
+            summary.inspected
+        ),
+    )?;
+    out.line(
+        "  ",
+        &format!(
+            "{} security findings · {} code capabilities to review · {} ambiguous candidates",
+            report.findings().len(),
+            summary.observed_pairs(),
+            summary.ambiguous_pairs()
+        ),
+    )?;
+    render_coverage_counts(out, summary)
 }
 
 fn render_capabilities(out: &mut Text<'_>, inspection: &Inspection) -> io::Result<()> {

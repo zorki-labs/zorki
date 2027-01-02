@@ -25,12 +25,8 @@ pub(crate) fn read(
     let label = path
         .file_name()
         .map_or_else(|| "selected file".into(), |name| name.to_string_lossy());
-    let role = match role {
-        SourceRole::Current => "current",
-        SourceRole::Before => "before",
-        SourceRole::After => "after",
-    };
-    let error = |reason: &str| format!("{role} source {label:?}: {reason}");
+    let role = source_role(role);
+    let error = |reason: &str| format!("{role} source: {reason}");
     let read_error = |cause: io::Error| error(&format!("could not read file ({})", cause.kind()));
 
     check_metadata(&fs::metadata(path).map_err(read_error)?).map_err(|reason| error(&reason))?;
@@ -57,6 +53,14 @@ pub(crate) fn read(
         label: label.into_owned(),
         bytes,
     })
+}
+
+pub(crate) fn source_role(role: SourceRole) -> &'static str {
+    match role {
+        SourceRole::Current => "current",
+        SourceRole::Before => "before",
+        SourceRole::After => "after",
+    }
 }
 
 pub(crate) fn read_bounded(file: impl Read, length: u64) -> io::Result<Vec<u8>> {

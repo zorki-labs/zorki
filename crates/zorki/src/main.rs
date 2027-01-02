@@ -8,31 +8,35 @@ mod output;
 mod snapshot;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod state;
+mod terminal;
 
-use std::io::{self, BufWriter, IsTerminal, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use zorki_core::coverage::Coverage;
-use zorki_core::mcp::{Format, Report, SourceRole, diff, scan};
+use zorki_core::mcp::{AnalysisError, ErrorKind, Format, Report, SourceRole, diff, scan};
 
 use args::{Args, Command, DemoScenario};
 use discovery::{DiscoveryPlan, RequestedEvidence};
 use output::plain;
+use terminal::{Console, Phase};
 
 fn main() -> ExitCode {
     let args = match args::parse() {
         Ok(args) => args,
         Err(status) => return status,
     };
-    if let Err(status) = check_output_consent(&args) {
+    let console = Console::detect(&args);
+    if let Err(status) = check_output_consent(&args, console) {
         return status;
     }
-    execute(args.command)
+    execute(args.command, console)
 }
 
 /// Refuse redirected or CI output that could carry local identifiers.
-fn check_output_consent(args: &Args) -> Result<(), ExitCode> {
+fn check_output_consent(args: &Args, console: Console) -> Result<(), ExitCode> {
     let needs_consent = args
         .command
         .as_ref()
@@ -40,54 +44,49 @@ fn check_output_consent(args: &Args) -> Result<(), ExitCode> {
     if !needs_consent || args.allow_redirected_output {
         return Ok(());
     }
-    let interactive =
-        io::stdout().is_terminal() && std::env::var_os("CI").is_none_or(|value| value.is_empty());
-    if interactive {
+    if console.stdout_terminal && !console.ci {
         return Ok(());
     }
-    eprintln!(
-        "zorki: local identifiers could appear in logs. Use --allow-redirected-output to allow redirected output or CI for this run."
-    );
+    console.error("local identifiers could appear in logs. Use --allow-redirected-output to allow redirected output or CI for this run.");
     Err(ExitCode::FAILURE)
 }
 
-fn execute(command: Option<Command>) -> ExitCode {
+fn execute(command: Option<Command>, console: Console) -> ExitCode {
     match command {
-        None => {
-            let plan = DiscoveryPlan::for_cli(None, false, RequestedEvidence::Inventory);
-            let inventory = discovery::collect(&plan);
-            print_report(ExitCode::SUCCESS, |out| {
-                plain::render_summary(&mut text(out), &inventory)
-            })
-        }
+        None => inventory(console, None),
         Some(Command::List { scope, detail }) => {
-            let plan = DiscoveryPlan::for_cli(
-                scope.project,
-                scope.user_only,
-                RequestedEvidence::Inventory,
-            );
-            let inventory = discovery::collect(&plan);
-            print_report(ExitCode::SUCCESS, |out| {
-                plain::render_inventory(&mut text(out), &inventory, detail.verbose)
-            })
+            inventory(console, Some((scope, detail.verbose > 0)))
         }
         Some(Command::Review {
             scope,
             detail,
             packages,
         }) => {
-            let plan = discovery::ReviewPlan::for_cli(scope.project, scope.user_only, packages);
-            let (inventory, report) = discovery::review(&plan);
-            print_report(ExitCode::SUCCESS, |out| {
-                plain::render_review(&mut text(out), &inventory, &report, detail.verbose)
+            let ((inventory, report), elapsed) = console.measure(Phase::Instructions, |activity| {
+                let plan = discovery::ReviewPlan::for_cli(scope.project, scope.user_only, packages);
+                let result = discovery::review(&plan, |reviewed| {
+                    activity.advance(Phase::Scripts, Some(reviewed));
+                });
+                let count = if packages {
+                    result
+                        .1
+                        .packages()
+                        .map(|packages| packages.summary().inspected)
+                } else {
+                    Some(result.1.bodies_reviewed())
+                };
+                (result, count)
+            });
+            print_text(console, ExitCode::SUCCESS, Some(elapsed), |out| {
+                plain::render_review(out, &inventory, &report, detail.verbose > 0)
             })
         }
         Some(Command::Inspect {
             directory,
             detail,
             json,
-        }) => inspect_package(&directory, detail.verbose, json),
-        Some(Command::Explain { id }) => plain::explain::run(id.as_deref()),
+        }) => inspect_package(console, &directory, detail.verbose > 0, json),
+        Some(Command::Explain { id }) => plain::explain::run(id.as_deref(), console),
         Some(Command::Snapshot {
             scope,
             packages,
@@ -99,7 +98,7 @@ fn execute(command: Option<Command>) -> ExitCode {
             } else {
                 snapshot::Action::Save { replace }
             };
-            snapshot::run(action, scope.project, scope.user_only, packages)
+            snapshot::run(action, scope.project, scope.user_only, packages, console)
         }
         Some(Command::Changes {
             scope,
@@ -107,77 +106,180 @@ fn execute(command: Option<Command>) -> ExitCode {
             packages,
         }) => snapshot::run(
             snapshot::Action::Changes {
-                verbose: detail.verbose,
+                verbose: detail.verbose > 0,
             },
             scope.project,
             scope.user_only,
             packages,
+            console,
         ),
         Some(Command::Demo { scenario: None }) => {
             let inspection = demo::skill_report();
-            print_report(ExitCode::SUCCESS, |out| {
-                plain::render_skill_demo(&mut text(out), &inspection)
+            print_text(console, ExitCode::SUCCESS, None, |out| {
+                plain::render_skill_demo(out, &inspection)
             })
         }
         Some(Command::Demo {
             scenario: Some(DemoScenario::Mcp),
-        }) => render_selected(demo::mcp_report(), true),
-        Some(Command::Scan { file, format }) => render_selected(scan_file(&file, format), false),
+        }) => render_selected(console, demo::mcp_report(), true, None),
+        Some(Command::Scan { file, format }) => {
+            scan_configuration(console, || scan_file(&file, format))
+        }
         Some(Command::Diff {
             before,
             after,
             format,
-        }) => render_selected(diff_files(&before, &after, format), false),
+        }) => scan_configuration(console, || diff_files(&before, &after, format)),
     }
+}
+
+fn inventory(console: Console, list: Option<(args::Scope, bool)>) -> ExitCode {
+    let (project, user_only, verbose, list) = match list {
+        Some((scope, verbose)) => (scope.project, scope.user_only, verbose, true),
+        None => (None, false, false, false),
+    };
+    let (inventory, elapsed) = console.measure(Phase::Discover, |_| {
+        let plan = DiscoveryPlan::for_cli(project, user_only, RequestedEvidence::Inventory);
+        let inventory = discovery::collect(&plan);
+        let count = inventory.skill_count();
+        (inventory, Some(count))
+    });
+    print_text(console, ExitCode::SUCCESS, Some(elapsed), |out| {
+        if list {
+            plain::render_inventory(out, &inventory, verbose)
+        } else {
+            plain::render_summary(out, &inventory)
+        }
+    })
+}
+
+fn scan_configuration(console: Console, run: impl FnOnce() -> Result<Report, String>) -> ExitCode {
+    let (result, elapsed) = console.measure(Phase::ReadConfiguration, |_| {
+        let result = run();
+        let count = result
+            .as_ref()
+            .ok()
+            .map(|report| report.after().servers.len());
+        (result, count)
+    });
+    render_selected(console, result, false, Some(elapsed))
 }
 
 fn scan_file(path: &Path, format: Option<Format>) -> Result<Report, String> {
     let config = input::read(path, SourceRole::Current, format)?;
-    scan(config.source()).map_err(|error| error.to_string())
+    scan(config.source()).map_err(analysis_error)
 }
 
 fn diff_files(before: &Path, after: &Path, format: Option<Format>) -> Result<Report, String> {
     let before = input::read(before, SourceRole::Before, format)?;
     let after = input::read(after, SourceRole::After, format)?;
-    diff(before.source(), after.source()).map_err(|error| error.to_string())
+    diff(before.source(), after.source()).map_err(analysis_error)
 }
 
-fn render_selected(result: Result<Report, String>, demo: bool) -> ExitCode {
+fn analysis_error(error: AnalysisError) -> String {
+    let mut kind = error.kind;
+    if let ErrorKind::InvalidSetting { server, .. } = &mut kind {
+        *server = None;
+    }
+    format!("{} source: {kind}", input::source_role(error.role))
+}
+
+fn render_selected(
+    console: Console,
+    result: Result<Report, String>,
+    demo: bool,
+    elapsed: Option<Duration>,
+) -> ExitCode {
     match result {
-        Ok(report) => print_report(ExitCode::SUCCESS, |out| {
-            plain::render(&mut text(out), &report, demo)
+        Ok(report) => print_text(console, ExitCode::SUCCESS, elapsed, |out| {
+            plain::render(out, &report, demo)
         }),
         Err(message) => {
-            eprintln!("zorki: {message}");
+            console.error(message);
             ExitCode::FAILURE
         }
     }
 }
 
-fn inspect_package(directory: &Path, verbose: bool, json: bool) -> ExitCode {
-    let inspection = match discovery::selected::inspect(directory) {
+fn inspect_package(console: Console, directory: &Path, verbose: bool, json: bool) -> ExitCode {
+    let (inspection, elapsed) = console.measure(Phase::Instructions, |activity| {
+        let result = discovery::selected::inspect(directory, || {
+            activity.advance(Phase::Scripts, Some(1));
+        });
+        let count = result
+            .as_ref()
+            .ok()
+            .map(|inspection| inspection.summary().inspected);
+        (result, count)
+    });
+    let inspection = match inspection {
         Ok(inspection) => inspection,
         Err(error) => {
-            eprintln!("zorki: {error}");
+            console.error(error);
             return ExitCode::FAILURE;
         }
     };
     let status = match inspection.review().coverage() {
-        // The requested checks finished. The report names the unread code.
         Coverage::Complete | Coverage::Limited => ExitCode::SUCCESS,
         Coverage::Partial => ExitCode::FAILURE,
     };
+    if json {
+        print_report(status, |out| {
+            if console.ci {
+                output::json::v1::render_inspect_ci(out, &inspection)
+            } else {
+                output::json::v1::render_inspect(out, &inspection)
+            }
+        })
+    } else {
+        print_text(console, status, Some(elapsed), |out| {
+            plain::render_inspect(out, &inspection, verbose)
+        })
+    }
+}
+
+#[cfg(test)]
+fn text(out: &mut dyn Write) -> plain::Text<'_> {
+    plain::Text::new(out, plain::Layout::PLAIN)
+}
+
+fn print_text(
+    console: Console,
+    status: ExitCode,
+    elapsed: Option<Duration>,
+    render: impl FnOnce(&mut plain::Text<'_>) -> io::Result<()>,
+) -> ExitCode {
     print_report(status, |out| {
-        if json {
-            output::json::v1::render_inspect(out, &inspection)
-        } else {
-            plain::render_inspect(&mut text(out), &inspection, verbose)
+        // A legacy GitHub command prefix is interpreted anywhere in a line.
+        // Check the whole human report so the prefix cannot span write calls.
+        if console.ci {
+            let mut buffer = Vec::new();
+            render(&mut plain::Text::new(&mut buffer, console.layout))?;
+            return write_ci_text(out, &buffer);
         }
+        let mut text = plain::Text::new(out, console.layout);
+        render(&mut text)?;
+        if let Some(elapsed) = elapsed.filter(|_| console.elapsed) {
+            text.elapsed(elapsed)?;
+        }
+        Ok(())
     })
 }
 
-fn text(out: &mut dyn Write) -> plain::Text<'_> {
-    plain::Text::new(out, plain::Layout::PLAIN)
+fn write_ci_text(out: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
+    let text = std::str::from_utf8(bytes).map_err(io::Error::other)?;
+    let mut safe = std::borrow::Cow::Borrowed(text);
+    for (marker, escaped) in [
+        ("##[", r"##\u{5b}"),
+        ("::", r":\u{3a}"),
+        ("section_start:", r"section_start\u{3a}"),
+        ("section_end:", r"section_end\u{3a}"),
+    ] {
+        if safe.contains(marker) {
+            safe = std::borrow::Cow::Owned(safe.replace(marker, escaped));
+        }
+    }
+    out.write_all(safe.as_bytes())
 }
 
 fn print_report(

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::error::ErrorKind;
-use clap::{Parser, Subcommand};
+use clap::{ArgAction, Parser, Subcommand, ValueEnum};
 use zorki_core::mcp::Format;
 
 use crate::discovery::parse_format;
@@ -32,6 +32,9 @@ Reference and demo
 
 Options
   --allow-redirected-output   Allow local identifiers in redirected output or CI
+  --quiet                     Show counts and coverage for human reports
+  --color <WHEN>              Set color to auto, always or never [default: auto]
+  --no-progress               Disable live updates on stderr
   -h, --help                  Print help
   -V, --version               Print version
 
@@ -60,8 +63,42 @@ pub(crate) struct Args {
     /// Allow local identifiers in redirected output or CI.
     #[arg(long, global = true)]
     pub(crate) allow_redirected_output: bool,
+    /// Show counts and coverage on human reports. Conflicts with verbosity.
+    #[arg(long, global = true)]
+    pub(crate) quiet: bool,
+    /// Set color for human output outside CI.
+    #[arg(long, global = true, value_enum, default_value_t = Color::Auto)]
+    pub(crate) color: Color,
+    /// Disable live updates on stderr.
+    #[arg(long, global = true)]
+    pub(crate) no_progress: bool,
     #[command(subcommand)]
     pub(crate) command: Option<Command>,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum Color {
+    Auto,
+    Always,
+    Never,
+}
+
+impl Args {
+    pub(crate) fn machine_output(&self) -> bool {
+        matches!(self.command, Some(Command::Inspect { json: true, .. }))
+    }
+
+    pub(crate) fn verbosity(&self) -> u8 {
+        match &self.command {
+            Some(
+                Command::List { detail, .. }
+                | Command::Review { detail, .. }
+                | Command::Inspect { detail, .. }
+                | Command::Changes { detail, .. },
+            ) => detail.verbose,
+            _ => 0,
+        }
+    }
 }
 
 #[derive(clap::Args)]
@@ -76,9 +113,9 @@ pub(crate) struct Scope {
 
 #[derive(clap::Args)]
 pub(crate) struct Detail {
-    /// Show additional evidence and coverage details.
-    #[arg(short, long)]
-    pub(crate) verbose: bool,
+    /// Show evidence and coverage details. Repeat for phases on stderr.
+    #[arg(short, long, action = ArgAction::Count)]
+    pub(crate) verbose: u8,
 }
 
 #[derive(Subcommand)]
@@ -235,15 +272,40 @@ impl Command {
 pub(crate) fn parse() -> Result<Args, ExitCode> {
     let args = Args::try_parse().map_err(render_argument_error)?;
     validate_global_options()?;
+    if args.verbosity() > 2 {
+        return Err(argument_error("use -v or -vv"));
+    }
+    if args.quiet
+        && (args.verbosity() > 0
+            || args.machine_output()
+            || matches!(
+                args.command,
+                Some(Command::Snapshot { .. } | Command::Explain { .. })
+            ))
+    {
+        return Err(argument_error(
+            "quiet is available only on human reports without verbosity",
+        ));
+    }
     Ok(args)
 }
 
 fn validate_global_options() -> Result<(), ExitCode> {
     // Clap propagates a global after parsing each command, so duplicates on
     // opposite sides of a subcommand can survive its per-command checks.
-    let mut consent = false;
+    let mut seen = [false; 4];
     for arg in std::env::args_os().skip(1).take_while(|arg| arg != "--") {
-        if arg == "--allow-redirected-output" && std::mem::replace(&mut consent, true) {
+        let value = arg.to_str().unwrap_or_default();
+        let option = value.split_once('=').map_or(value, |(key, _)| key);
+        let globals = [
+            "--allow-redirected-output",
+            "--quiet",
+            "--color",
+            "--no-progress",
+        ];
+        if let Some(index) = globals.iter().position(|key| *key == option)
+            && std::mem::replace(&mut seen[index], true)
+        {
             return Err(argument_error("repeated global option"));
         }
     }

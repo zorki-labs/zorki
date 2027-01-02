@@ -30,7 +30,10 @@ impl fmt::Display for InspectError {
     }
 }
 
-pub(crate) fn inspect(path: &Path) -> Result<Inspection, InspectError> {
+pub(crate) fn inspect(
+    path: &Path,
+    scripts_started: impl FnOnce(),
+) -> Result<Inspection, InspectError> {
     let directory = Directory::open(path).map_err(InspectError::Directory)?;
     let mut budget = ReadBudget::new(MAX_ENTRIES, MAX_TOTAL_BYTES);
     // Reserve the selected directory and the direct scripts lookup.
@@ -43,6 +46,7 @@ pub(crate) fn inspect(path: &Path) -> Result<Inspection, InspectError> {
     let skill = inspect_manifest(&mut builder, &bytes);
     drop(bytes);
     // Keep using the selected handle after reading the manifest.
+    scripts_started();
     let files = ScriptScanner::default().inspect(&directory, &mut budget);
     let outside = outside::collect(&directory, &mut budget);
     Ok(builder.finish_selected(skill, files, outside))
@@ -85,8 +89,8 @@ mod tests {
             b"from urllib.request import urlopen\nurlopen('https://example.invalid/SYNTHETIC_URL')\nprint('SYNTHETIC_PARSER\n",
         )
         .unwrap();
-        let inspected = inspect(&directory);
-        let missing = inspect(&directory.join("SYNTHETIC_ERROR"));
+        let inspected = inspect(&directory, || ());
+        let missing = inspect(&directory.join("SYNTHETIC_ERROR"), || ());
         fs::remove_dir_all(directory).unwrap();
 
         let inspected = inspected.unwrap();
@@ -109,8 +113,8 @@ mod tests {
         }
         let mut first = Vec::new();
         let mut second = Vec::new();
-        crate::output::json::v1::render_inspect(&mut crate::text(&mut first), &inspected).unwrap();
-        crate::output::json::v1::render_inspect(&mut crate::text(&mut second), &inspected).unwrap();
+        crate::output::json::v1::render_inspect(&mut first, &inspected).unwrap();
+        crate::output::json::v1::render_inspect(&mut second, &inspected).unwrap();
         assert_eq!(first, second);
         let json = String::from_utf8(first).unwrap();
         assert!(!json.contains("formatter"));

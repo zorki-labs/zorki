@@ -7,7 +7,7 @@ use zorki_core::rules::{RULESET, Rule, rule_catalog};
 use zorki_core::skill_package::ANALYZER;
 
 use super::{inventory::wrapped, package_review::capability_check, review::capability_label};
-use crate::print_report;
+use crate::{print_text, terminal::Console};
 
 enum Explanation {
     Rule(&'static Rule),
@@ -33,10 +33,10 @@ impl Explanation {
     }
 }
 
-pub(crate) fn run(id: Option<&str>) -> ExitCode {
+pub(crate) fn run(id: Option<&str>, console: Console) -> ExitCode {
     if let Some(explanation) = id.and_then(Explanation::lookup) {
-        return print_report(ExitCode::SUCCESS, |out| {
-            explanation.render(&mut Text::new(out, super::Layout::PLAIN))
+        return print_text(console, ExitCode::SUCCESS, None, |out| {
+            explanation.render(out)
         });
     }
 

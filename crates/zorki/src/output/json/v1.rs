@@ -15,6 +15,33 @@ pub(crate) fn render_inspect(out: &mut impl Write, inspection: &Inspection) -> i
     out.write_all(b"\n")
 }
 
+/// Keep JSON values unchanged while preventing an inline legacy GitHub command.
+pub(crate) fn render_inspect_ci(out: &mut impl Write, inspection: &Inspection) -> io::Result<()> {
+    Report::from(inspection)
+        .serialize(&mut serde_json::Serializer::with_formatter(
+            &mut *out, CiJson,
+        ))
+        .map_err(io::Error::from)?;
+    out.write_all(b"\n")
+}
+
+struct CiJson;
+
+impl serde_json::ser::Formatter for CiJson {
+    fn write_string_fragment<W>(&mut self, out: &mut W, fragment: &str) -> io::Result<()>
+    where
+        W: ?Sized + Write,
+    {
+        let mut parts = fragment.split("##[");
+        out.write_all(parts.next().unwrap_or_default().as_bytes())?;
+        for part in parts {
+            out.write_all(br"#\u0023[")?;
+            out.write_all(part.as_bytes())?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Serialize)]
 struct Report<'a> {
     schema_version: u32,

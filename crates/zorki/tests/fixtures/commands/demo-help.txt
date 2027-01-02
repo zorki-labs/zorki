@@ -12,6 +12,18 @@ Options:
       --allow-redirected-output
           Allow local identifiers in redirected output or CI
 
+      --quiet
+          Show counts and coverage on human reports. Conflicts with verbosity
+
+      --color <COLOR>
+          Set color for human output outside CI
+          
+          [default: auto]
+          [possible values: auto, always, never]
+
+      --no-progress
+          Disable live updates on stderr
+
   -h, --help
           Print help (see a summary with '-h')
 

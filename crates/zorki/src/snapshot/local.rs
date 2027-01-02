@@ -10,7 +10,8 @@ use super::Action;
 use crate::discovery::{BaselinePlan, CODEX_HOME_ROOT};
 use crate::output::plain::environment::{render_changes, render_gaps, scope_label};
 use crate::state::{StateError, Store};
-use crate::{discovery, print_report};
+use crate::terminal::{Console, Phase};
+use crate::{discovery, print_text};
 
 struct Selection {
     plan: BaselinePlan,
@@ -82,6 +83,7 @@ pub(super) fn run(
     project: Option<PathBuf>,
     user_only: bool,
     packages: bool,
+    console: Console,
 ) -> Result<ExitCode, StateError> {
     let profile = if packages {
         BaselineProfile::Packages
@@ -91,12 +93,16 @@ pub(super) fn run(
     let selection = Selection::resolve(project, user_only, profile)?;
     match action {
         Action::Changes { verbose } => {
+            let mut activity = console.start(Phase::OpenBaseline);
             let baseline = selection.store(false)?.load(selection.key)?;
+            activity.advance(Phase::Discover, None);
             let current = discovery::environment(&selection.plan, baseline.session());
+            activity.advance(Phase::Compare, Some(current.bodies_reviewed()));
             let changes = baseline.compare(&current)?;
-            let output = print_report(ExitCode::SUCCESS, |out| {
+            let elapsed = activity.finish(None);
+            let output = print_text(console, ExitCode::SUCCESS, Some(elapsed), |out| {
                 render_changes(
-                    &mut crate::text(out),
+                    out,
                     selection.label,
                     &baseline,
                     &changes,
@@ -110,10 +116,10 @@ pub(super) fn run(
                 output
             })
         }
-        Action::Save { replace } => save(&selection, replace),
+        Action::Save { replace } => save(&selection, replace, console),
         Action::Delete => {
             sync_warning(selection.store(false)?.delete(selection.key)?);
-            Ok(print_report(ExitCode::SUCCESS, |out| {
+            Ok(print_text(console, ExitCode::SUCCESS, None, |out| {
                 writeln!(
                     out,
                     "Removed {}baseline for {}.",
@@ -125,7 +131,7 @@ pub(super) fn run(
     }
 }
 
-fn save(selection: &Selection, replace: bool) -> Result<ExitCode, StateError> {
+fn save(selection: &Selection, replace: bool, console: Console) -> Result<ExitCode, StateError> {
     match selection.open_store(false)? {
         Some(store) => store.check_target(selection.key, replace)?,
         None if replace => return Err(StateError::Missing(selection.plan.profile())),
@@ -134,12 +140,16 @@ fn save(selection: &Selection, replace: bool) -> Result<ExitCode, StateError> {
     let mut salt = [0; 32];
     getrandom::fill(&mut salt).map_err(|_| StateError::Randomness)?;
     let session = BaselineSession::new(selection.plan.profile(), Salt::new(salt));
-    let observed = discovery::environment(&selection.plan, session);
+    let (observed, elapsed) = console.measure(Phase::Discover, |_| {
+        let observed = discovery::environment(&selection.plan, session);
+        let count = Some(observed.bodies_reviewed());
+        (observed, count)
+    });
     let reviewed = observed.bodies_reviewed();
     if !observed.gaps().is_empty() {
-        let _ = print_report(ExitCode::SUCCESS, |out| {
+        let _ = print_text(console, ExitCode::SUCCESS, None, |out| {
             render_gaps(
-                &mut crate::text(out),
+                out,
                 observed.gaps(),
                 selection.plan.discovery().skill_labels(),
             )
@@ -156,14 +166,19 @@ fn save(selection: &Selection, replace: bool) -> Result<ExitCode, StateError> {
             .store(true)?
             .commit(selection.key, replace, &bytes)?,
     );
-    Ok(print_report(ExitCode::SUCCESS, |out| {
-        writeln!(
-            out,
-            "Saved {}baseline for {} · {reviewed} Skill bodies reviewed.",
-            selection.profile_label(),
-            selection.label
-        )
-    }))
+    Ok(print_text(
+        console,
+        ExitCode::SUCCESS,
+        Some(elapsed),
+        |out| {
+            writeln!(
+                out,
+                "Saved {}baseline for {} · {reviewed} Skill bodies reviewed.",
+                selection.profile_label(),
+                selection.label
+            )
+        },
+    ))
 }
 
 fn sync_warning(synced: bool) {

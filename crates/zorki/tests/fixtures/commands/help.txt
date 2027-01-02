@@ -21,6 +21,9 @@ Reference and demo
 
 Options
   --allow-redirected-output   Allow local identifiers in redirected output or CI
+  --quiet                     Show counts and coverage for human reports
+  --color <WHEN>              Set color to auto, always or never [default: auto]
+  --no-progress               Disable live updates on stderr
   -h, --help                  Print help
   -V, --version               Print version
 

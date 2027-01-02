@@ -451,7 +451,7 @@ fn failed_snapshot_produces_diagnostic_and_no_report() {
         .output()
         .unwrap();
     let stderr = failure(result);
-    assert!(stderr.contains("after source \"invalid.toml\": invalid TOML at byte"));
+    assert!(stderr.contains("after source: invalid TOML at byte"));
     assert!(!stderr.contains("synthetic_secret"));
     assert!(!stderr.contains(temp.0.to_str().unwrap()));
 }

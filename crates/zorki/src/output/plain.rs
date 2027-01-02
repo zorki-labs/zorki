@@ -30,6 +30,20 @@ pub(crate) fn render(out: &mut Text<'_>, report: &Report, demo: bool) -> io::Res
     } else {
         "configuration scan"
     };
+    if out.quiet() {
+        out.heading(format_args!("ZORKI | {mode}"))?;
+        let warnings = before
+            .into_iter()
+            .chain([current])
+            .map(|source| source.warnings.len())
+            .sum::<usize>();
+        return writeln!(
+            out,
+            "  {} MCP servers · {} changes · {warnings} coverage warnings",
+            current.servers.len(),
+            report.change_count()
+        );
+    }
     out.heading(format_args!("ZORKI | {mode}"))?;
     writeln!(out, "\nSources")?;
     for snapshot in before.into_iter().chain([current]) {

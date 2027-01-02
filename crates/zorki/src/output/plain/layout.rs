@@ -9,13 +9,22 @@ use crate::evidence::is_bidi_control;
 pub(crate) struct Layout {
     columns: usize,
     color: bool,
+    quiet: bool,
 }
 
 impl Layout {
+    #[cfg(test)]
     pub(crate) const PLAIN: Self = Self::new(80, false);
 
     pub(crate) const fn new(columns: usize, color: bool) -> Self {
-        Self { columns, color }
+        Self {
+            columns,
+            color,
+            quiet: false,
+        }
+    }
+    pub(crate) const fn with_quiet(self, quiet: bool) -> Self {
+        Self { quiet, ..self }
     }
 }
 
@@ -29,8 +38,16 @@ impl<'a> Text<'a> {
         Self { out, layout }
     }
 
-    pub(super) fn heading(&mut self, title: fmt::Arguments<'_>) -> io::Result<()> {
+    pub(super) fn quiet(&self) -> bool {
+        self.layout.quiet
+    }
+
+    pub(crate) fn heading(&mut self, title: fmt::Arguments<'_>) -> io::Result<()> {
         self.styled("1", title)
+    }
+
+    pub(crate) fn elapsed(&mut self, duration: std::time::Duration) -> io::Result<()> {
+        self.styled("2", format_args!("Elapsed: {} ms", duration.as_millis()))
     }
 
     fn styled(&mut self, sgr: &str, text: fmt::Arguments<'_>) -> io::Result<()> {
