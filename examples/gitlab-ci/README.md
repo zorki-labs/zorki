@@ -29,16 +29,18 @@ prefetch Cargo dependencies and use
 to prepare a verified internal wheelhouse for the runner's platform.
 
 ```sh
-python3 tools/distribution/archive.py build
-package=zorki-0.1.0-linux-arm64
-# For Linux x86-64 use package=zorki-0.1.0-linux-amd64
+archive=$(python3 tools/distribution/archive.py build | sed -n 1p)
+package=$(basename "$archive" .tar.gz)
 unpack=$(mktemp -d) &&
-  python3 tools/distribution/archive.py verify "target/dist/$package/$package.tar.gz" \
+  python3 tools/distribution/archive.py verify "$archive" \
     --extract-to "$unpack/release" &&
   sh integrations/ci/install.sh /opt/zorki "$unpack/release/$package/zorki" \
     /srv/approved/zorki-wheels &&
   /opt/zorki/bin/zorki --version
 ```
+
+The build prints the archive path first. For an archive you obtained, set
+`archive` to its path and keep the `.sha256` file next to it.
 
 Run installation as the bundle owner on the runner or during a trusted base
 image build, then expose the bundle read-only to jobs. Keep its virtual
@@ -128,13 +130,13 @@ the GitLab log. Reports stay in memory and the job creates no cache or artifacts
 
 ## Reproduce locally
 
-With a native pilot archive and the development dependencies cached, run this
-from the checkout. Use the package name for your build. Add `--wheelhouse DIR`
-to use local runtime wheels.
+With a native archive and the development dependencies cached, run this from
+the checkout. Set `archive` as in the installation commands above. Add
+`--wheelhouse DIR` to use local runtime wheels.
 
 ```sh
 uv run --offline --python 3.13 --script examples/gitlab-ci/check.py \
-  --archive "target/dist/$package/$package.tar.gz"
+  --archive "$archive"
 ```
 
 The check verifies the archive, provisions a temporary bundle with its

@@ -70,8 +70,8 @@ Inspection creates no state or report files. See [local sharing guidance](../SEC
   and `producer.script_analyzer` identify the binary and the two detectors
   independently. A detector version change alone leaves the schema at v1.
   New rule and capability IDs may appear within the published
-  `SKL-[0-9]{3,}` and `CAP-[0-9]{3,}` forms. After the first public release,
-  new fields or incompatible values require a new contract version.
+  `SKL-[0-9]{3,}` and `CAP-[0-9]{3,}` forms. New fields or incompatible values
+  require a new contract version.
 - `coverage.status` is `complete`, `limited` or `partial`. `limited` means
   that the requested checks finished and possible code was left unread. The
   process returns 0 for `complete` and `limited`. A selected package has

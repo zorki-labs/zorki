@@ -11,19 +11,46 @@ script or an MCP server.
 
 ## Install
 
+### macOS
+
+Use [Homebrew](https://brew.sh/). It compiles Zorki on your Mac and installs
+Rust for the build if needed.
+
+```sh
+brew install zorki-labs/tap/zorki
+```
+
+### Linux
+
+Use Homebrew to install a prebuilt executable.
+
+```sh
+brew install zorki-labs/tap/zorki
+```
+
+Without Homebrew, download the archive for your processor from the
+[latest release](https://github.com/zorki-labs/zorki/releases/latest). Choose
+`linux-amd64` for Intel or AMD and `linux-arm64` for ARM. It needs glibc 2.34
+or later. Download the matching `.sha256` file and follow the steps to
+[verify and extract the archive](docs/installation.md#verify-and-extract-the-archive).
+
 ### Build from source
 
-Use stable Rust 1.91 or later and put Cargo's bin directory (usually
-`~/.cargo/bin`) on `PATH`. Run this command from the repository root.
-The first build may download dependencies.
+On Windows, or if you prefer to compile Zorki yourself, use stable Rust 1.91 or
+later. Cargo's bin directory (usually `~/.cargo/bin`) must be on `PATH`. The
+first build may download dependencies.
+
+```sh
+git clone https://github.com/zorki-labs/zorki.git
+cd zorki
+```
 
 ```sh
 cargo install --locked --path crates/zorki
 ```
 
-See [platform support](docs/installation.md#platform-support),
-[checksum and extraction instructions](docs/installation.md#verify-a-pilot-archive),
-and [release provenance checks](CONTRIBUTING.md#prepare-a-binary-release).
+See [Installation](docs/installation.md) for platform support, checksums,
+updates and removal.
 
 ## Quick start
 
@@ -34,7 +61,7 @@ The demo runs offline and needs no installed Skills or MCP servers.
 zorki demo
 ```
 
-From a verified, unpacked archive, run `./zorki demo`.
+From an unpacked archive, run `./zorki` in place of `zorki`.
 
 ```text
 ZORKI | Built-in Skill demo

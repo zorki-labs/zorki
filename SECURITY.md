@@ -57,7 +57,7 @@ Follow the deployment owner's incident procedure for any required notices.
   and source labels are displayable metadata and must not be used to store
   credentials. The scanner cannot classify arbitrary secrets placed in
   identifiers. Review identifiers before sharing a report.
-- Buffers and reports are session data. This milestone makes no guarantees about
+- Buffers and reports are session data. Zorki makes no guarantees about
   OS swap, crash dumps, or memory zeroization.
 - Runtime tool catalogs, account scopes, calls, and effective permissions
   remain unverified.
@@ -320,6 +320,12 @@ runner with no job secrets. See the [pilot setup](examples/gitlab-ci/README.md).
   read. Detected inconsistencies leave coverage gaps and prevent publication.
   Metadata and a sequential walk cannot establish a stable filesystem
   point in time. State files and backups permit guesses about known contents.
+
+## Supported versions
+
+Security fixes go into the [latest release](https://github.com/zorki-labs/zorki/releases/latest).
+Earlier releases do not receive separate fixes. Before you report a problem,
+check whether it still occurs in the latest release.
 
 ## Reporting vulnerabilities
 
