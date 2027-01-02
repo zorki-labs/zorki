@@ -9,7 +9,9 @@ mod inventory;
 mod layout;
 pub(crate) use layout::{Layout, Text};
 mod package_review;
+mod project;
 pub(crate) use inventory::{render_inventory, render_summary};
+pub(crate) use project::render_project;
 mod review;
 pub(crate) use review::render_review;
 

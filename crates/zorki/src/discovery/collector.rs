@@ -1,6 +1,7 @@
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) mod baseline;
 mod manifest;
+pub(crate) mod project;
 mod review;
 
 use std::ffi::OsStr;
@@ -148,7 +149,38 @@ fn scan_location(
     let Ok(directory) = directory else {
         return location;
     };
-    let entries = match directory.entries(&mut collection.budget) {
+    let listed = visit_candidates(
+        &directory,
+        nested,
+        &mut location,
+        &mut collection.budget,
+        |parent, folder, location, budget| {
+            manifest::scan_skill(
+                parent,
+                folder,
+                location,
+                budget,
+                collection.review.as_deref_mut(),
+            );
+        },
+    );
+    if listed
+        && let Some(capture) = collection.review.as_deref_mut()
+        && capture.needs_parent(&location)
+    {
+        capture.parents.insert(location.source.clone(), directory);
+    }
+    location
+}
+
+fn visit_candidates(
+    directory: &Directory,
+    nested: &[SkillDirectory],
+    location: &mut SkillLocation,
+    budget: &mut ReadBudget,
+    mut scan_skill: impl FnMut(&Directory, &str, &mut SkillLocation, &mut ReadBudget),
+) -> bool {
+    let entries = match directory.entries(budget) {
         Ok(entries) => entries,
         Err(issue) => {
             location.notices.push(Notice {
@@ -156,7 +188,7 @@ fn scan_location(
                 issue,
                 affects_skill_identity: true,
             });
-            return location;
+            return false;
         }
     };
 
@@ -173,9 +205,7 @@ fn scan_location(
             continue;
         };
         match directory.kind(&name) {
-            Ok(Kind::Directory) => {
-                manifest::scan_skill(&directory, folder, &mut location, collection)
-            }
+            Ok(Kind::Directory) => scan_skill(directory, folder, location, budget),
             Ok(Kind::File) => {}
             Err(issue) => location.notices.push(Notice {
                 relative_path: Some(folder.into()),
@@ -184,10 +214,5 @@ fn scan_location(
             }),
         }
     }
-    if let Some(capture) = collection.review.as_deref_mut()
-        && capture.needs_parent(&location)
-    {
-        capture.parents.insert(location.source.clone(), directory);
-    }
-    location
+    true
 }

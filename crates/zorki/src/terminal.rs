@@ -165,6 +165,8 @@ impl Console {
 #[derive(Clone, Copy)]
 pub(crate) enum Phase {
     Discover,
+    ProjectSources,
+    ProjectSkills,
     Instructions,
     Scripts,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -178,6 +180,8 @@ impl Phase {
     fn label(self) -> &'static str {
         match self {
             Self::Discover => "Collect local sources",
+            Self::ProjectSources => "Select project inputs",
+            Self::ProjectSkills => "Review project Skills",
             Self::Instructions => "Review instructions",
             Self::Scripts => "Inspect package files",
             #[cfg(any(target_os = "linux", target_os = "macos"))]

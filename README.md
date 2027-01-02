@@ -77,6 +77,20 @@ Zorki · Built-in Skill demo
     Help  zorki explain CAP-001
 ```
 
+### Check your project
+
+Project Check is available in development builds. To try it from this
+checkout, [build from source](#build-from-source) and run the following
+command from the directory you want to check.
+
+```sh
+zorki check .
+```
+
+Zorki checks the project's Skills, supported scripts and declared MCP
+servers. See the [project check guide](docs/usage.md#check-a-project)
+for supported locations and coverage.
+
 ### Check your first Skill
 
 Point Zorki at the directory containing the downloaded Skill's `SKILL.md`.
@@ -108,6 +122,7 @@ covers and what it cannot show.
 | I want to | Command |
 | --- | --- |
 | Try the built-in Skill demo | `zorki demo` |
+| Check one checkout | `zorki check .` |
 | Check a Skill before I install it | `zorki inspect DIR` |
 | See which Skills and MCP servers are configured | `zorki list` |
 | Review installed Skills and their scripts | `zorki review --packages` |

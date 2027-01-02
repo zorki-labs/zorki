@@ -581,3 +581,6 @@ mod package_changes;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[path = "examples/cases.rs"]
 mod examples;
+
+#[path = "project/cases.rs"]
+mod project;

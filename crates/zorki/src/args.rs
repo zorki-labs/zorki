@@ -22,6 +22,7 @@ Local environment
   changes    Compare the current environment with its saved baseline
 
 Selected inputs
+  check      Check a directory for project Skills and MCP declarations
   inspect    Review one downloaded Skill and its supported scripts
   scan       Analyze a selected assistant configuration
   diff       Compare two selected assistant configurations
@@ -39,6 +40,7 @@ Options
   -V, --version               Print version
 
 Examples
+  zorki check .
   zorki demo
   zorki demo mcp
   zorki review --packages -v
@@ -94,6 +96,7 @@ impl Args {
                 Command::List { detail, .. }
                 | Command::Review { detail, .. }
                 | Command::Inspect { detail, .. }
+                | Command::Check { detail, .. }
                 | Command::Changes { detail, .. },
             ) => detail.verbose,
             _ => 0,
@@ -144,6 +147,18 @@ pub(crate) enum Command {
         /// Inspect supported files directly under scripts/.
         #[arg(long)]
         packages: bool,
+    },
+    /// Check a directory for project Skills and MCP declarations.
+    #[command(
+        long_about = "Check an explicitly selected directory for Skills and MCP declarations.\nReads the root Skill, known project Skill locations, supported scripts and\nfixed project MCP files. Uses project sources only. -v adds coverage details.",
+        after_help = "Example\n  zorki check .\n\nRedirected output and CI require --allow-redirected-output before reading.\n\nExit status\n  0  Complete or limited check, including findings or an empty project\n  1  Unavailable or partial check, output failure, or consent required\n  2  Invalid arguments"
+    )]
+    Check {
+        /// Directory to check.
+        #[arg(value_name = "DIR")]
+        directory: PathBuf,
+        #[command(flatten)]
+        detail: Detail,
     },
     /// Review one downloaded Skill and its supported scripts.
     #[command(
@@ -260,6 +275,7 @@ impl Command {
             Self::List { .. }
             | Self::Review { .. }
             | Self::Inspect { .. }
+            | Self::Check { .. }
             | Self::Snapshot { .. }
             | Self::Changes { .. } => true,
             Self::Explain { .. } | Self::Scan { .. } | Self::Diff { .. } | Self::Demo { .. } => {

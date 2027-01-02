@@ -10,6 +10,7 @@ mod registry;
 pub(crate) mod selected;
 mod shared;
 
+pub(crate) use collector::project;
 pub(crate) use collector::{collect, review};
 pub(crate) use plan::{DiscoveryPlan, RequestedEvidence, ReviewPlan};
 pub(crate) use registry::{file_format, parse_format};

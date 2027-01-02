@@ -23,6 +23,7 @@ For a downstream merge request job, see the [GitLab CI pilot](gitlab-ci/README.m
 | --- | --- | --- |
 | [What changed in a Skill update?](#what-changed-in-a-skill-update) | `sh examples/demo.sh changes` | `snapshot --packages`, `changes --packages` |
 | [What evidence does a skipped file leave?](#what-evidence-does-a-skipped-file-leave) | `sh examples/demo.sh partial` | `snapshot --packages`, `changes --packages` |
+| [Check a synthetic project](#check-a-synthetic-project) | `sh examples/demo.sh project` | `check .` |
 | [What can a Skill do before I install it?](#what-can-a-skill-do-before-i-install-it) | `sh examples/demo.sh inspect` | `inspect DIR` |
 | [What did script analysis add?](#what-did-script-analysis-add) | `sh examples/demo.sh network` | `review`, `review --packages` |
 | [Do the user and project copies agree?](#do-the-user-and-project-copies-agree) | `sh examples/demo.sh copies` | `review` |
@@ -62,6 +63,19 @@ the entry type and inspect an authorized regular file to establish what is
 present. Zorki returns 1 for the comparison. The runner prints
 `Zorki exit status: 1 (expected partial coverage)` and returns 0 after
 checking the expected reason. Unexpected failures propagate.
+
+## Check a synthetic project
+
+```sh
+sh examples/demo.sh project
+```
+
+The runner creates a project with one Skill under `.agents/skills/` and a
+Claude Code declaration in `.mcp.json`. Look for one MCP declaration and
+`CAP-001` at `scripts/format.py:2` alongside zero security findings. The
+formatter's instructions promise local processing. Review whether the script
+needs a network request. The MCP count describes a declaration, while the
+capability is a separate observation about the script.
 
 ## What can a Skill do before I install it?
 

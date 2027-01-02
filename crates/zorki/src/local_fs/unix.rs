@@ -76,7 +76,7 @@ impl Directory {
         statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW).map_err(issue)
     }
 
-    pub(super) fn check_search(&self) -> Result<(), InputIssue> {
+    pub(crate) fn check_search(&self) -> Result<(), InputIssue> {
         // Looking up "." checks search permission without listing this directory
         // or reopening its parent by name.
         self.stat(OsStr::new(".")).map(|_| ())

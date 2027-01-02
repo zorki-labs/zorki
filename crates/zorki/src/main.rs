@@ -81,6 +81,9 @@ fn execute(command: Option<Command>, console: Console) -> ExitCode {
                 plain::render_review(out, &inventory, &report, detail.verbose > 0)
             })
         }
+        Some(Command::Check { directory, detail }) => {
+            check_project(console, &directory, detail.verbose > 0)
+        }
         Some(Command::Inspect {
             directory,
             detail,
@@ -199,6 +202,36 @@ fn render_selected(
             ExitCode::FAILURE
         }
     }
+}
+
+fn check_project(console: Console, directory: &Path, verbose: bool) -> ExitCode {
+    let (result, elapsed) = console.measure(Phase::ProjectSources, |activity| {
+        let result = discovery::project::check(directory, || {
+            activity.advance(Phase::ProjectSkills, None);
+        });
+        let inspected = result
+            .as_ref()
+            .ok()
+            .and_then(|report| report.review.packages())
+            .map(|packages| packages.summary().inspected);
+        (result, inspected)
+    });
+    let report = match result {
+        Ok(report) => report,
+        Err(issue) => {
+            console.error(format_args!("Selected project directory · {issue}."));
+            return ExitCode::FAILURE;
+        }
+    };
+    let mcp = report.mcp_counts();
+    let coverage = report.coverage(&mcp);
+    let status = match coverage {
+        Coverage::Complete | Coverage::Limited => ExitCode::SUCCESS,
+        Coverage::Partial => ExitCode::FAILURE,
+    };
+    print_text(console, status, Some(elapsed), |out| {
+        plain::render_project(out, &report, &mcp, coverage, verbose)
+    })
 }
 
 fn inspect_package(console: Console, directory: &Path, verbose: bool, json: bool) -> ExitCode {

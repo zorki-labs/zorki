@@ -2,15 +2,15 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::path::Path;
 
-use zorki_core::inventory::{InputIssue, Resources, Skill, SkillId};
+use zorki_core::inventory::{InputIssue, Skill, SkillId};
 use zorki_core::skill_review::{Inspection, ReviewBuilder};
 
 use super::outside;
 use super::packages::ScriptScanner;
-use super::shared::{MAX_ENTRIES, MAX_TOTAL_BYTES};
+use super::shared::{MAX_ENTRIES, MAX_TOTAL_BYTES, UNCHECKED_RESOURCES};
 use crate::local_fs::{Directory, ReadBudget};
 
-const MANIFEST: &str = "SKILL.md";
+pub(super) const MANIFEST: &str = "SKILL.md";
 
 #[derive(Debug)]
 pub(crate) enum InspectError {
@@ -57,11 +57,7 @@ pub(crate) fn inspect_manifest(builder: &mut ReviewBuilder, bytes: &[u8]) -> Ski
         SkillId::selected_package(),
         "Unnamed Skill".into(),
         Ok(bytes),
-        Resources {
-            scripts: Err(InputIssue::NotChecked),
-            references: Err(InputIssue::NotChecked),
-            assets: Err(InputIssue::NotChecked),
-        },
+        UNCHECKED_RESOURCES,
     )
 }
 

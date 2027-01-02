@@ -9,11 +9,21 @@ use zorki_core::mcp::Format;
 
 use super::agents::{claude_code, codex, cursor};
 use super::configuration::Configuration;
-use super::locations::SkillGroup;
+use super::locations::{SkillGroup, SkillScope};
 use super::shared;
 
 pub(super) const CONFIGURATIONS: [Configuration; 3] =
     [codex::CONFIG, cursor::CONFIG, claude_code::CONFIG];
+
+pub(super) const PROJECT_CONFIGURATIONS: [(&str, Format); 3] = [
+    (".codex/config.toml", codex::CONFIG.format),
+    (".cursor/mcp.json", cursor::CONFIG.format),
+    (".mcp.json", claude_code::CONFIG.format),
+];
+
+pub(super) fn project_skill_groups() -> impl Iterator<Item = &'static SkillGroup> {
+    skill_groups().filter(|group| matches!(group.scope, SkillScope::UserAndProject))
+}
 
 pub(super) fn skill_groups() -> impl Iterator<Item = &'static SkillGroup> {
     // Keep the collection order stable because groups share a read budget.

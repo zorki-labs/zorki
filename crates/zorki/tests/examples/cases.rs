@@ -159,6 +159,23 @@ fn inspect_and_network_show_script_evidence_without_a_finding() {
 }
 
 #[test]
+fn project_demo_shows_code_evidence_and_project_mcp_separately() {
+    let output = Demo::new().run("project");
+    for expected in [
+        "Scope: selected directory only",
+        "Coverage: Complete",
+        "0 security findings · 1 code capability to review",
+        "review[CAP-001]",
+        "scripts/format.py:2",
+        "1 MCP declaration · 1 configuration file read",
+        "sample-docs",
+    ] {
+        assert!(output.contains(expected), "{expected}: {output}");
+    }
+    assert!(!output.contains("example.invalid"), "{output}");
+}
+
+#[test]
 fn copies_and_inventory_report_only_the_synthetic_sources() {
     let demo = Demo::new();
     assert_eq!(

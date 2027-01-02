@@ -8,8 +8,8 @@ use std::path::{self, PathBuf};
 use zorki_core::inventory::InputIssue;
 
 use super::configuration::Configuration;
-use super::locations::{Overrides, RootOverride, SkillGroup, SkillScope};
-use super::registry::{CONFIGURATIONS, skill_groups};
+use super::locations::{Overrides, RootOverride, SkillGroup};
+use super::registry::{CONFIGURATIONS, project_skill_groups, skill_groups};
 use super::shared::{MAX_ENTRIES, MAX_TOTAL_BYTES};
 use crate::local_fs::ReadBudget;
 
@@ -100,11 +100,7 @@ impl DiscoveryPlan {
             path: project
                 .map_or_else(std::env::current_dir, path::absolute)
                 .map_err(|_| InputIssue::Unavailable),
-            skills: user_skills
-                .iter()
-                .copied()
-                .filter(|group| matches!(group.scope, SkillScope::UserAndProject))
-                .collect(),
+            skills: project_skill_groups().collect(),
             lock_file: "skills-lock.json",
         });
         let mut seen = BTreeSet::new();
@@ -138,6 +134,8 @@ impl DiscoveryPlan {
 #[cfg(test)]
 mod tests {
     use zorki_core::inventory::SourceKind;
+
+    use crate::discovery::locations::SkillScope;
 
     use super::*;
 

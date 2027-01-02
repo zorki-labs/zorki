@@ -19,3 +19,10 @@ pub(super) fn safe_segment(segment: &OsStr) -> Option<&str> {
         .to_str()
         .filter(|name| !name.contains(['\\', ':']) && !name.is_empty())
 }
+
+pub(super) const UNCHECKED_RESOURCES: zorki_core::inventory::Resources =
+    zorki_core::inventory::Resources {
+        scripts: Err(zorki_core::inventory::InputIssue::NotChecked),
+        references: Err(zorki_core::inventory::InputIssue::NotChecked),
+        assets: Err(zorki_core::inventory::InputIssue::NotChecked),
+    };

@@ -128,6 +128,20 @@ def check_streams(binary, root, env, validate_stdout, cases, make_package):
         code, out, err = compare_ci(args)
         assert code == status and not out and err and b"PRIVATE_" not in err, args
 
+    for directory, status, coverage in cases:
+        args = ["check", directory, *options]
+        code, out, err = compare_ci(args)
+        assert code == status and not err, (directory, code, err)
+        assert f"Coverage: {coverage.capitalize()}".encode() in out
+    for args, expected_status in (
+        (["check"], 2),
+        (["check", missing, "-v", "--quiet"], 2),
+        (["check", missing, "--quiet"], 1),
+        (["check", missing, *options], 1),
+    ):
+        code, out, err = compare_ci(args)
+        assert code == expected_status and not out and err and b"PRIVATE_" not in err
+
     verbose = compare_ci(["inspect", full, "-v", *options])
     diagnostics = compare_ci(["inspect", full, "-vv", *options])
     assert verbose[:2] == diagnostics[:2] and not verbose[2]
@@ -164,6 +178,16 @@ def check_streams(binary, root, env, validate_stdout, cases, make_package):
             else:
                 assert b"SYNTHETIC_ANNOTATION" in out
 
+        (command_file / ".mcp.json").write_text(json.dumps({
+            "mcpServers": {"##[warning]::warning::section_start:demo": {
+                "type": "http",
+                "url": "https://example.invalid/PRIVATE_URL_${SYNTHETIC_ENV}",
+            }},
+        }))
+        code, out, err = compare_ci(["check", command_file, "-vv", *options])
+        assert code == 0 and b"SYNTHETIC_ANNOTATION" in out and err
+        assert b"PRIVATE_URL_" not in out + err and b"SYNTHETIC_ENV" not in out + err
+
         hostile = root / "PRIVATE_\n\x1b##[warning]::warning::section_start:123:marker.toml"
         hostile.write_text("[mcp_servers.tool]\ncommand = 'placeholder'\n")
         code, out, err = compare_ci(["scan", hostile, "--color", "always"])
@@ -179,6 +203,9 @@ def check_streams(binary, root, env, validate_stdout, cases, make_package):
                 (["inspect", full, "--json", "--quiet", "--color", "always"], 2),
                 (["inspect", full, "-vv", *options], 0),
                 (["inspect", full, "--json", *options], 0),
+                (["check", full, "--quiet", "--color", "always"], 1),
+                (["check", full, "-vv", *options], 0),
+                (["check", command_file, "--no-progress", *options], 0),
                 (["demo", "--color", "always"], 0),
             ):
                 pty_result = run_terminal(binary, args, work, environment)
@@ -192,6 +219,8 @@ def check_streams(binary, root, env, validate_stdout, cases, make_package):
             )
             assert status == 0 and not err and (b"\x1b[" in out) == stdout_tty
             assert (b"Elapsed:" in out) == stdout_tty
+        status, out, err = run_terminal(binary, ["check", full, "--no-progress"], work, base)
+        assert status == 0 and not err and b"\x1b[" in out and b"Elapsed:" in out
         status, out, err = run_terminal(
             binary, ["inspect", full, "--color", "always", "--json"], work, base
         )

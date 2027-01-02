@@ -73,13 +73,7 @@ pub(crate) fn render_review(
     }
     package_review::render_action_counts(out, findings, summary)?;
     if out.quiet() {
-        let metadata_warnings = inventory
-            .inputs()
-            .groups()
-            .iter()
-            .flat_map(|group| &group.skills)
-            .map(|skill| skill.metadata().len())
-            .sum::<usize>();
+        let metadata_warnings = metadata_warning_count(inventory);
         out.line(
             "  ",
             &format!(
@@ -110,54 +104,13 @@ pub(crate) fn render_review(
         }
     }
 
-    for finding in report.findings() {
-        let rule = finding.rule();
-        out.finding(
-            rule.id.as_str(),
-            format_args!("{} · {}", rule.title, safe_text(finding.name())),
-            rule.priority,
-        )?;
-        out.tinted(
-            Tone::Metadata,
-            "    ",
-            &format!(
-                "{} priority · confidence {}",
-                rule.priority, rule.confidence
-            ),
-        )?;
-        match &finding.evidence() {
-            Evidence::Instruction {
-                skill,
-                line,
-                additional_lines,
-            } => {
-                let path = skill_path(inventory, skill);
-                wrapped(out, "    ", &format!("{path}:{line}"))?;
-                if *additional_lines > 0 {
-                    writeln!(
-                        out,
-                        "    +{additional_lines} additional matching {}",
-                        plural(*additional_lines, "line", "lines")
-                    )?;
-                }
-            }
-            Evidence::Comparison(index) => {
-                render_copies(out, inventory, &report.comparisons()[*index], "    ")?;
-            }
-        }
-        wrapped(out, "    ", rule.basis)?;
-        wrapped(out, "    ", rule.recommendation)?;
-        out.help(rule.id.as_str())?;
-        if verbose {
-            wrapped(out, "    ", &format!("Limit: {}", rule.limitation))?;
-        }
-    }
+    render_findings(out, inventory, report, verbose)?;
 
     if let Some(packages) = packages {
-        package_review::render_observations(out, inventory, packages, verbose)?;
+        package_review::render_observations(out, inventory, packages, verbose, false)?;
     }
     render_capabilities(out, inventory, report, verbose)?;
-    render_coverage(out, inventory, report, verbose)?;
+    render_coverage(out, inventory, report, verbose, true)?;
     if let Some(packages) = packages {
         package_review::render_coverage(out, inventory, packages, verbose)?;
     }
@@ -198,31 +151,7 @@ pub(crate) fn render_review(
         }
     }
 
-    for source in inventory.inputs().groups() {
-        for skill in &source.skills {
-            for issue in skill.metadata() {
-                let warning = match issue {
-                    MetadataIssue::MissingFrontmatter => {
-                        "YAML frontmatter missing. Using directory name."
-                    }
-                    MetadataIssue::InvalidFrontmatter => {
-                        "YAML frontmatter invalid or outside parser limits. Using directory name."
-                    }
-                    MetadataIssue::MissingName if verbose => "Name missing. Using directory name.",
-                    MetadataIssue::InvalidName if verbose => "Name invalid. Using directory name.",
-                    MetadataIssue::NameMismatch if verbose => {
-                        "Declared name differs from directory name."
-                    }
-                    _ => continue,
-                };
-                wrapped(
-                    out,
-                    "  ",
-                    &format!("Warning: {} · {warning}", skill_path(inventory, skill.id())),
-                )?;
-            }
-        }
-    }
+    render_metadata_warnings(out, inventory, verbose)?;
 
     if verbose {
         writeln!(out, "\nLocal origin")?;
@@ -275,6 +204,100 @@ pub(crate) fn render_review(
         "  ",
         "Static observations only. Execution, recipients and data transfer remain unknown.",
     )
+}
+
+pub(super) fn render_findings(
+    out: &mut Text<'_>,
+    inventory: &Inventory,
+    report: &ReviewReport,
+    verbose: bool,
+) -> io::Result<()> {
+    for finding in report.findings() {
+        let rule = finding.rule();
+        out.finding(
+            rule.id.as_str(),
+            format_args!("{} · {}", rule.title, safe_text(finding.name())),
+            rule.priority,
+        )?;
+        out.tinted(
+            Tone::Metadata,
+            "    ",
+            &format!(
+                "{} priority · confidence {}",
+                rule.priority, rule.confidence
+            ),
+        )?;
+        match &finding.evidence() {
+            Evidence::Instruction {
+                skill,
+                line,
+                additional_lines,
+            } => {
+                let path = skill_path(inventory, skill);
+                wrapped(out, "    ", &format!("{path}:{line}"))?;
+                if *additional_lines > 0 {
+                    writeln!(
+                        out,
+                        "    +{additional_lines} additional matching {}",
+                        plural(*additional_lines, "line", "lines")
+                    )?;
+                }
+            }
+            Evidence::Comparison(index) => {
+                render_copies(out, inventory, &report.comparisons()[*index], "    ")?;
+            }
+        }
+        wrapped(out, "    ", rule.basis)?;
+        wrapped(out, "    ", rule.recommendation)?;
+        out.help(rule.id.as_str())?;
+        if verbose {
+            wrapped(out, "    ", &format!("Limit: {}", rule.limitation))?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn metadata_warning_count(inventory: &Inventory) -> usize {
+    inventory
+        .inputs()
+        .groups()
+        .iter()
+        .flat_map(|group| &group.skills)
+        .map(|skill| skill.metadata().len())
+        .sum()
+}
+
+pub(super) fn render_metadata_warnings(
+    out: &mut Text<'_>,
+    inventory: &Inventory,
+    verbose: bool,
+) -> io::Result<()> {
+    for source in inventory.inputs().groups() {
+        for skill in &source.skills {
+            for issue in skill.metadata() {
+                let warning = match issue {
+                    MetadataIssue::MissingFrontmatter => {
+                        "YAML frontmatter missing. Using directory name."
+                    }
+                    MetadataIssue::InvalidFrontmatter => {
+                        "YAML frontmatter invalid or outside parser limits. Using directory name."
+                    }
+                    MetadataIssue::MissingName if verbose => "Name missing. Using directory name.",
+                    MetadataIssue::InvalidName if verbose => "Name invalid. Using directory name.",
+                    MetadataIssue::NameMismatch if verbose => {
+                        "Declared name differs from directory name."
+                    }
+                    _ => continue,
+                };
+                wrapped(
+                    out,
+                    "  ",
+                    &format!("Warning: {} · {warning}", skill_path(inventory, skill.id())),
+                )?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn render_capabilities(
@@ -363,11 +386,12 @@ pub(super) fn capability_label(capability: Capability) -> &'static str {
     }
 }
 
-fn render_coverage(
+pub(super) fn render_coverage(
     out: &mut Text<'_>,
     inventory: &Inventory,
     report: &ReviewReport,
     verbose: bool,
+    match_links: bool,
 ) -> io::Result<()> {
     if verbose {
         writeln!(out, "\n  Coverage details")?;
@@ -422,7 +446,7 @@ fn render_coverage(
             || "Project".into(),
             |source| location(inventory, source, gap.relative_path()),
         );
-        if gap.reason == SkipReason::Input(InputIssue::Link) {
+        if match_links && gap.reason == SkipReason::Input(InputIssue::Link) {
             if verbose {
                 wrapped(
                     out,

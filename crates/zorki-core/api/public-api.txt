@@ -2746,6 +2746,7 @@ impl zorki_core::skill_review::ReviewBuilder
 pub fn zorki_core::skill_review::ReviewBuilder::body_reviewed(&self, &zorki_core::inventory::Skill) -> bool
 pub fn zorki_core::skill_review::ReviewBuilder::finish(self, &zorki_core::inventory::Inventory, alloc::vec::Vec<zorki_core::skill_review::ReviewedLink>, core::option::Option<alloc::collections::btree::map::BTreeMap<zorki_core::inventory::SkillId, zorki_core::skill_package::PackageFiles>>) -> zorki_core::skill_review::ReviewReport
 pub fn zorki_core::skill_review::ReviewBuilder::finish_selected(self, zorki_core::inventory::Skill, zorki_core::skill_package::PackageFiles, zorki_core::skill_package::OutsideCode) -> zorki_core::skill_review::Inspection
+pub fn zorki_core::skill_review::ReviewBuilder::finish_with_package_listings(self, &zorki_core::inventory::Inventory, alloc::collections::btree::map::BTreeMap<zorki_core::inventory::SkillId, zorki_core::skill_package::PackageFiles>, alloc::collections::btree::map::BTreeMap<zorki_core::inventory::SkillId, zorki_core::skill_package::OutsideCode>) -> zorki_core::skill_review::ReviewReport
 pub fn zorki_core::skill_review::ReviewBuilder::inspect_skill(&mut self, zorki_core::inventory::SkillId, alloc::string::String, core::result::Result<&[u8], zorki_core::inventory::InputIssue>, zorki_core::inventory::Resources) -> zorki_core::inventory::Skill
 pub fn zorki_core::skill_review::ReviewBuilder::new(zorki_core::skill_review::AnalysisOptions) -> Self
 impl core::default::Default for zorki_core::skill_review::ReviewBuilder

@@ -304,6 +304,24 @@ impl ReviewBuilder {
         report
     }
 
+    /// Finish a package review with the name-only listings collected for its Skills.
+    ///
+    /// The maps are keyed by manifest identity. A listing limits code coverage
+    /// per Skill and an incomplete listing makes it partial. Omit unrequested
+    /// listings. This selection makes no shared-link matches.
+    pub fn finish_with_package_listings(
+        self,
+        inventory: &Inventory,
+        files: BTreeMap<SkillId, PackageFiles>,
+        listings: BTreeMap<SkillId, OutsideCode>,
+    ) -> ReviewReport {
+        let mut report = self.finish(inventory, Vec::new(), Some(files));
+        if let Some(packages) = &mut report.packages {
+            packages.record_listings(listings);
+        }
+        report
+    }
+
     /// Finalize a review for the single manifest already submitted with `inspect_skill`.
     ///
     /// `outside` holds the names of possible code outside `scripts/`. These

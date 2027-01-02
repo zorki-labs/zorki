@@ -18,6 +18,19 @@ the repository. The command exits with one of three statuses.
 Findings do not fail the job. Zorki has no built-in policy, so use the report
 or the JSON document to decide what to block.
 
+## Check a selected checkout
+
+```sh
+zorki check . --allow-redirected-output
+```
+
+This produces a human report of the [supported project inputs](usage.md#check-a-project).
+Only use explicit consent when the destination may receive relative paths,
+Skill names and MCP declaration labels. Keep the report out of public job logs.
+The same status table applies. Partial coverage can leave useful evidence in
+the report. `--quiet` keeps counts and the status, with the same pre-read gate.
+For a machine-readable report on one Skill, use `inspect --json`.
+
 ## Read the JSON report
 
 ```sh

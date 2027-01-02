@@ -5,6 +5,35 @@ not run Zorki yet. Every command is read-only, except `snapshot`, which writes
 its own private baseline. Add `-v` to `inspect`, `list`, `review` or `changes`
 for more detail. Run `zorki COMMAND --help` for all options.
 
+## Check a project
+
+Run `zorki check .` from a checkout. Pass another directory, including
+a standalone Skill, with `zorki check path/to/directory`. The selection
+always starts at that directory.
+
+| Input | Supported locations |
+| --- | --- |
+| Skills | `SKILL.md` at the root and `SKILL.md` in direct child directories of `.agents/skills/`, `.claude/skills/` or `.cursor/skills/`. |
+| Package scripts | Direct Python and shell files under each selected Skill's `scripts/`. Other possible code in a selected package is listed by name. |
+| MCP declarations | `.codex/config.toml`, `.cursor/mcp.json` and `.mcp.json`. The report shows the declared transport and source. |
+
+Read coverage first, then review the SKL findings and CAP observations
+independently. Source paths are relative to the selected directory.
+A root Skill and a nested project Skill are counted separately. Same-name
+findings show which instruction bodies differ. An MCP-only project has a
+valid report. When all fixed locations are absent, the report says
+`No supported project inputs found`.
+
+`Complete` means the supported checks finished. `Limited` means the
+report names possible code that was outside analysis. `Partial` indicates
+a gap, such as a skipped input, unreadable file or invalid declaration.
+The report leaves execution and effective access unknown. One read budget
+covers the entire selection. See [the security boundary](../SECURITY.md#explicit-project-check).
+
+Use `-v` for evidence and coverage details or `--quiet` for counts.
+The [offline project example](../examples/README.md#check-a-synthetic-project)
+shows one code capability, zero findings, and one MCP declaration.
+
 ## Check a Skill before you install it
 
 Download the Skill without installing it, then pass the directory that
@@ -134,7 +163,7 @@ earlier. Zorki cannot tell which version applies, so read the cited line.
 | Coverage | Meaning |
 | --- | --- |
 | `Complete` | Every requested check finished. |
-| `Limited` | The requested checks finished and possible code was left unread. `inspect`, `review --packages` and `changes --packages` can all report this status. |
+| `Limited` | The requested checks finished and possible code was left unread. `check`, `inspect`, `review --packages` and `changes --packages` can report this status. |
 | `Partial` | Some input was skipped, unreadable or only partly analyzed. The report lists the reason. |
 
 - Zorki analyzes `SKILL.md` and the Python and shell files directly under
@@ -149,7 +178,7 @@ earlier. Zorki cannot tell which version applies, so read the cited line.
 
 | Command | 0 | 1 | 2 |
 | --- | --- | --- | --- |
-| `inspect`, `changes` | Finished, including findings or changes | Partial result, or unavailable input, state or output | Invalid arguments |
+| `check`, `inspect`, `changes` | Finished, including findings or changes | Partial result, or unavailable input, state or output | Invalid arguments |
 | `list`, `review` | Report produced, including findings or partial coverage | No report | Invalid arguments |
 
 Findings do not fail a command. See [CI and JSON](ci.md) for automation.
@@ -163,9 +192,9 @@ unknown, with a text label.
 
 | Option | Effect |
 | --- | --- |
-| `-v`, `--verbose` | Adds evidence, versions and coverage detail to `list`, `review`, `inspect` and `changes`. |
+| `-v`, `--verbose` | Adds evidence, versions and coverage detail to `check`, `list`, `review`, `inspect` and `changes`. |
 | `-vv` | Also prints phase diagnostics on stderr. CI reports phase names and counts without timings. |
-| `--quiet` | Shows counts, coverage and warnings on the summary, discovery reports, human inspection, MCP reports and demos. Conflicts with verbosity and JSON. |
+| `--quiet` | Shows counts, coverage and warnings on the summary, discovery reports, project checks, human inspection, MCP reports and demos. Conflicts with verbosity and JSON. |
 | `--color auto\|always\|never` | Auto respects redirection, `TERM=dumb` and nonempty `NO_COLOR` per stream. Always requests styling for human text outside CI. Windows consoles require virtual terminal support. |
 | `--no-progress` | Suppresses live updates independently of color. |
 

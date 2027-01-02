@@ -241,6 +241,26 @@ disclose local identifiers.
 A caller controls access, retention and deletion of reports written by
 redirection. See the [JSON v1 contract](schemas/README.md).
 
+## Explicit project check
+
+`check DIR` validates arguments and redirected-output consent before opening
+the selected directory. It uses no-follow directory handles and supports the
+same local paths as explicit package inspection.
+
+| Surface | Boundary |
+| --- | --- |
+| Selection | The selected directory is authoritative, including when it is the user's home. Discovery has no separate home, override, ancestor, sibling, plugin, installer or baseline sources. |
+| Content reads | The root `SKILL.md`, the manifests in direct child directories under the three registered project Skill groups, supported direct package scripts, and `.codex/config.toml`, `.cursor/mcp.json` and `.mcp.json`. Lock metadata stays outside the read set. |
+| Names | Each selected Skill receives the bounded listing of possible code outside `scripts/`. When the project root is a Skill, a nested selected package owns its own listing. Names outside the analysis scope are evidence of possible code only. |
+| Limits | The invocation shares one 4,096-entry and 16 MiB read budget. Each file has a 1 MiB limit. Skipped and unverified inputs remain visible. Missing optional locations do not create gaps. |
+| Disclosure | Human reports may contain names, escaped relative paths, matching line numbers, declaration labels and transport categories. Absolute roots, raw configuration, commands, URLs, credentials and parser messages are absent. Quiet output uses counts. |
+| Effects | Reports stay in memory and go to stdout. The check performs no writes, network requests, variable expansion or subprocess execution. |
+
+A declaration reports only the settings observed in its source. It gives no
+evidence of effective enablement, tool availability, execution or data transfer.
+Read errors use fixed reasons. See the [user guide](docs/usage.md#check-a-project)
+and [CI output guidance](docs/ci.md#check-a-selected-checkout).
+
 ## Downstream CI pilot
 
 Install the CLI, adapter, JSON Schema and validator from a trusted pinned

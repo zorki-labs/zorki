@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use crate::base::{ArtifactIdRef, Language, SkillId};
 use crate::coverage::{
     CodeCoverage, InspectionKind, InspectionOutcome, InspectionReason, InspectionRecord,
@@ -434,20 +436,35 @@ impl PackageReview {
     }
 
     /// Attach the names outside scripts to the single package of a selected review.
-    pub(crate) fn record_outside(&mut self, mut outside: OutsideCode) {
-        outside.normalize();
-        let Some(package) = self.packages.first_mut() else {
-            return;
-        };
-        self.summary.outside += outside.entries().len();
-        self.summary.outside_incomplete += usize::from(outside.issue().is_some());
-        if outside.issue().is_some() {
-            package.coverage = CodeCoverage::Partial;
-        } else if !outside.entries().is_empty() && package.coverage != CodeCoverage::Partial {
-            package.coverage = CodeCoverage::Limited;
+    pub(crate) fn record_outside(&mut self, outside: OutsideCode) {
+        if let Some(package) = self.packages.first_mut() {
+            record_listing(package, &mut self.summary, outside);
         }
-        package.outside = Some(outside);
     }
+
+    pub(crate) fn record_listings(&mut self, mut listings: BTreeMap<SkillId, OutsideCode>) {
+        for package in &mut self.packages {
+            if let Some(outside) = listings.remove(&package.skill) {
+                record_listing(package, &mut self.summary, outside);
+            }
+        }
+    }
+}
+
+fn record_listing(
+    package: &mut PackageReport,
+    summary: &mut PackageSummary,
+    mut outside: OutsideCode,
+) {
+    outside.normalize();
+    summary.outside += outside.entries().len();
+    summary.outside_incomplete += usize::from(outside.issue().is_some());
+    if outside.issue().is_some() {
+        package.coverage = CodeCoverage::Partial;
+    } else if !outside.entries().is_empty() && package.coverage != CodeCoverage::Partial {
+        package.coverage = CodeCoverage::Limited;
+    }
+    package.outside = Some(outside);
 }
 
 fn directory_outcome(files: &PackageFiles) -> InspectionOutcome {

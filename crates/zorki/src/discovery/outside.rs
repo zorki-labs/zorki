@@ -1,10 +1,11 @@
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 
 use zorki_core::inventory::InputIssue;
 use zorki_core::skill_package::{OutsideCode, OutsideKind};
 
 use super::shared::safe_segment;
-use crate::local_fs::{Directory, Kind, ReadBudget};
+use crate::local_fs::{Directory, Identity, Kind, ReadBudget};
 
 /// Nested directories visited below the package root.
 const MAX_DEPTH: usize = 16;
@@ -20,9 +21,18 @@ const UNLISTED: &[&str] = &[".git", ".hg", ".svn", ".venv", "node_modules", "ven
 /// links and charges each entry to the shared budget. When the budget runs out,
 /// it still reports every name already listed and enters no further directory.
 pub(super) fn collect(package: &Directory, budget: &mut ReadBudget) -> OutsideCode {
+    collect_excluding(package, budget, &BTreeSet::new())
+}
+
+pub(super) fn collect_excluding(
+    package: &Directory,
+    budget: &mut ReadBudget,
+    selected_packages: &BTreeSet<Identity>,
+) -> OutsideCode {
     let mut walk = Walk {
         package,
         budget,
+        selected_packages,
         found: OutsideCode::default(),
         exhausted: false,
     };
@@ -50,6 +60,7 @@ fn is_reported(directory: &Directory, name: &OsStr) -> bool {
 struct Walk<'a> {
     package: &'a Directory,
     budget: &'a mut ReadBudget,
+    selected_packages: &'a BTreeSet<Identity>,
     found: OutsideCode,
     exhausted: bool,
 }
@@ -93,11 +104,24 @@ impl Walk<'_> {
                     self.found.interrupt(InputIssue::DepthLimit);
                 }
                 Ok(Kind::Directory) => match directory.child(&name) {
-                    Ok(child) => self.visit(&child, &path, depth + 1),
+                    Ok(child) => self.visit_child(&child, &path, depth + 1),
                     Err(issue) => self.found.interrupt(issue),
                 },
             }
         }
+    }
+
+    fn visit_child(&mut self, child: &Directory, path: &str, depth: usize) {
+        // A selected nested Skill owns its listing, including when names
+        // differ in case on a case-insensitive filesystem.
+        if !self.selected_packages.is_empty() {
+            match child.identity() {
+                Ok(identity) if self.selected_packages.contains(&identity) => return,
+                Ok(_) => {}
+                Err(issue) => return self.found.interrupt(issue),
+            }
+        }
+        self.visit(child, path, depth);
     }
 
     /// Match the directory already covered by script inspection. A filesystem

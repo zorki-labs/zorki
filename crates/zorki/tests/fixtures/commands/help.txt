@@ -11,6 +11,7 @@ Local environment
   changes    Compare the current environment with its saved baseline
 
 Selected inputs
+  check      Check a directory for project Skills and MCP declarations
   inspect    Review one downloaded Skill and its supported scripts
   scan       Analyze a selected assistant configuration
   diff       Compare two selected assistant configurations
@@ -28,6 +29,7 @@ Options
   -V, --version               Print version
 
 Examples
+  zorki check .
   zorki demo
   zorki demo mcp
   zorki review --packages -v

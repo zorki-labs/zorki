@@ -7,6 +7,7 @@ Usage: sh examples/demo.sh NAME [ZORKI_BINARY]
 
   changes    Compare a formatter before and after a script update
   inspect    Inspect a Skill before installation
+  project    Check an isolated project with a Skill and an MCP declaration
   network    Compare manifest review with script analysis
   copies     Find different instruction bodies with the same Skill name
   inventory  Discover Skills and local lock evidence with zero MCP servers
@@ -23,7 +24,7 @@ if [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "$1" = --help ]; }; then
 fi
 
 case "$1" in
-    changes|inspect|network|copies|inventory|mcp|partial|json|explain) ;;
+    changes|inspect|project|network|copies|inventory|mcp|partial|json|explain) ;;
     *)
         printf '%s\n' 'Unknown example. Run sh examples/demo.sh --help for the list.' >&2
         exit 2
@@ -51,6 +52,13 @@ case "$1" in
     inspect)
         create_formatter "$project/report-format" network
         zorki_with_consent inspect ./report-format
+        ;;
+    project)
+        create_formatter "$formatter" network
+        cat > "$project/.mcp.json" <<'JSON'
+{"mcpServers":{"sample-docs":{"type":"http","url":"https://example.invalid/mcp"}}}
+JSON
+        zorki_with_consent check .
         ;;
     network)
         create_formatter "$formatter" network

@@ -119,6 +119,17 @@ Run `python3 tools/distribution/source_paths.py` after staging changes to
 check the index for private roots. The same root policy applies to source
 export. Public docs and nested synthetic fixtures are permitted.
 
+### Trace project input isolation
+
+On Linux with `strace`, run this check as an unprivileged user with a locally
+built binary. It compares normal discovery with the explicit project check
+and traces input opens, denied access, and consent refusal on synthetic paths.
+
+```sh
+cargo build --release --locked --target-dir target/cli -p zorki
+python3 crates/zorki/tests/project/filesystem.py target/cli/release/zorki
+```
+
 ### Detection quality
 
 The runner preserves the benchmark's exit status and checks for a complete
