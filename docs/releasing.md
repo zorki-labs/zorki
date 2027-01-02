@@ -53,6 +53,18 @@ the approved attempt's summary and record them with that attempt.
 
 ## 2. Prepare the draft
 
+If the approved source changes files under `.github/workflows/` relative to
+`main`, push the version tag at the approved `candidate_sha` after reviewing
+the candidate and before requesting a draft. GitHub's built-in workflow token
+can create the draft for the existing tag. Set `tag` to `v` followed by the
+release version, and keep it fixed through publication.
+[GitHub Releases API](https://docs.github.com/en/rest/releases/releases#create-a-release)
+
+```sh
+git push origin "${candidate_sha}:refs/tags/${tag}" &&
+  sh tools/distribution/check_tag.sh "$tag" "$candidate_sha" origin
+```
+
 Select **Attest the assets and create a draft for manual publication**.
 Enter the approved full source SHA in `candidate_sha`, the recorded
 `SHA256SUMS` digest in `manifest_sha256`, and the recorded `zorki.rb`
@@ -81,7 +93,7 @@ the exact draft run.
 
 Run these commands from a checkout with the approved commit available
 locally. Set `candidate_sha` to the approved SHA. Take `draft_run` and
-`draft_attempt` from the Actions run and attempt that created the draft.
+`draft_attempt` from the Actions run and attempt that signed the release assets.
 Set `manifest_sha256` and `formula_sha256` to the reviewed candidate digests
 and `version` to the release version.
 [GitHub CLI asset downloads](https://cli.github.com/manual/gh_release_download)
@@ -114,7 +126,7 @@ through publication. If the remote tag is absent, create it at the
 approved SHA with a push without force.
 
 ```sh
-git push origin "$candidate_sha:refs/tags/$tag"
+git push origin "${candidate_sha}:refs/tags/${tag}"
 ```
 
 Run the tag check immediately before clicking **Publish release** in

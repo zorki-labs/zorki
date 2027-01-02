@@ -42,6 +42,21 @@ def verify_checkout(repository, version, commit, *, workflow_commit):
     check_version({name: git(repository, "show", f"{commit}:{name}") for name in names}, version)
 
 
+def require_tag_for_changed_workflows(repository, version, commit, *, run=subprocess.check_output):
+    from source import git
+
+    # GitHub requires workflow-write permission to draft an untagged commit with different workflows.
+    if git(repository, "diff", "--name-only", "refs/remotes/origin/main", commit, "--", ".github/workflows/"):
+        tag = f"v{version}"
+        tagged = run([
+            "sh", str(repository / "tools/distribution/check_tag.sh"), "--allow-missing",
+            tag, commit, f"https://github.com/{REPOSITORY}.git",
+        ]).decode("ascii").strip()
+        if tagged != commit:
+            raise ValueError(f"Create and verify the remote tag {tag} at {commit} before preparing a draft. "
+                             "The selected source has different GitHub Actions workflows from main.")
+
+
 def is_main_ci_run(run, expected):
     paths = (".github/workflows/ci.yml", ".github/workflows/ci.yml@main", ".github/workflows/ci.yml@refs/heads/main")
     return run.get("path") in paths and all(run.get(key) == value for key, value in expected.items())
@@ -109,12 +124,15 @@ def main():
     try:
         env = os.environ
         version, workflow_commit = env["RELEASE_VERSION"], env["GITHUB_SHA"]
+        prepare_draft = env["PREPARE_DRAFT"] == "true"
         commit = check_inputs(
             version, env["GITHUB_REPOSITORY"], env["GITHUB_REF"], workflow_commit,
-            draft=env["PREPARE_DRAFT"] == "true", candidate=env.get("CANDIDATE_SHA", ""),
+            draft=prepare_draft, candidate=env.get("CANDIDATE_SHA", ""),
             manifest=env.get("REVIEWED_MANIFEST", ""), formula=env.get("REVIEWED_FORMULA", ""),
         )
         verify_checkout(ROOT, version, commit, workflow_commit=workflow_commit)
+        if prepare_draft:
+            require_tag_for_changed_workflows(ROOT, version, commit)
         source_ci, workflow_ci = release_ci(commit, workflow_commit)
         evidence = (
             f"Main CI run `{source_ci[0]}` attempt `{source_ci[1]}` passed for source commit `{commit}`.\n"

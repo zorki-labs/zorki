@@ -56,25 +56,33 @@ def create_draft(directory, bundle, *, version, repository, ref, workflow_commit
 
         if find_release():
             raise ValueError(f"A release already exists for {tag}. Review it before retrying.")
-        tag_check = [
-            "sh", str(ROOT / "tools/distribution/check_tag.sh"), "--allow-missing",
-            tag, commit, f"https://github.com/{REPOSITORY}.git",
-        ]
-        tagged_before = run(tag_check).decode("ascii").strip()
+        def checked_tag(*, required=False):
+            mode = [] if required else ["--allow-missing"]
+            return run([
+                "sh", str(ROOT / "tools/distribution/check_tag.sh"), *mode,
+                tag, commit, f"https://github.com/{REPOSITORY}.git",
+            ]).decode("ascii").strip()
+
+        tagged_before = checked_tag() == commit
         current_ci = release_ci(commit, workflow_commit, read=read, review=review_ci)
         if ci_evidence_key(release_run, release_attempt, *current_ci) != ci_evidence:
             raise ValueError("Main CI changed after preflight. Review the current attempt before creating a draft.")
 
         try:
-            draft = write(f"https://api.github.com/{releases}", json.dumps({
-                "tag_name": tag, "target_commitish": commit, "draft": True,
+            request = {
+                "tag_name": tag, "draft": True,
                 "name": f"ZORKI {tag}", "generate_release_notes": True,
-            }).encode("utf-8"), "application/json")
+            }
+            if not tagged_before:
+                request["target_commitish"] = commit
+            draft = write(f"https://api.github.com/{releases}", json.dumps(request).encode("utf-8"), "application/json")
             release_id = draft.get("id")
             if type(release_id) is not int or release_id < 1 or draft.get("draft") is not True:
                 raise ValueError("GitHub did not return a newly created draft.")
-            if draft.get("tag_name") != tag or (tagged_before != commit and draft.get("target_commitish") != commit):
+            if draft.get("tag_name") != tag or (not tagged_before and draft.get("target_commitish") != commit):
                 raise ValueError("The newly created draft does not match the reviewed tag and SHA.")
+            if tagged_before:
+                checked_tag(required=True)
             upload_url = f"https://uploads.github.com/{releases}/{release_id}/assets"
             for path in attachments:
                 uploaded = write(f"{upload_url}?{urlencode({'name': path.name})}",
@@ -82,7 +90,7 @@ def create_draft(directory, bundle, *, version, repository, ref, workflow_commit
                 if uploaded.get("name") != path.name or uploaded.get("state") != "uploaded":
                     raise ValueError(f"GitHub did not confirm the upload of {path.name}.")
 
-            tagged = run(tag_check).decode("ascii").strip()
+            tagged = checked_tag(required=tagged_before)
             drafts = find_release()
             if len(drafts) != 1 or drafts[0].get("draft") is not True or drafts[0].get("id") != release_id:
                 raise ValueError("GitHub did not return the same release draft after upload.")

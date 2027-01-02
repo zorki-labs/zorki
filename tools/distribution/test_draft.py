@@ -120,6 +120,30 @@ class DraftTests(unittest.TestCase):
             self.assertEqual(upload[0], f"https://uploads.github.com/repos/{REPOSITORY}/releases/3/assets?name={expected['name']}")
             self.assertEqual("sha256:" + hashlib.sha256(upload[1]).hexdigest(), expected["digest"])
 
+    def test_uses_the_verified_existing_tag_without_sending_a_target_commitish(self):
+        self.draft["target_commitish"] = "main"
+        tagged = (COMMIT + "\n").encode("ascii")
+        self.run.side_effect = [
+            self.verification_result(SLSA_PREDICATE_TYPE), self.verification_result(SOURCE_PREDICATE_TYPE),
+            tagged, tagged, tagged,
+        ]
+        self.assertEqual(self.create(), 3)
+        request = json.loads(self.write.call_args_list[0].args[1])
+        self.assertNotIn("target_commitish", request)
+        before, after_create, after_upload = [call.args[0] for call in self.run.call_args_list[2:]]
+        self.assertIn("--allow-missing", before)
+        self.assertNotIn("--allow-missing", after_create)
+        self.assertEqual(after_create, after_upload)
+
+    def test_stops_before_uploading_if_the_existing_tag_disappears_during_creation(self):
+        self.run.side_effect = [
+            self.verification_result(SLSA_PREDICATE_TYPE), self.verification_result(SOURCE_PREDICATE_TYPE),
+            (COMMIT + "\n").encode("ascii"), subprocess.CalledProcessError(1, ["sh", "check_tag.sh"]),
+        ]
+        with self.assertRaisesRegex(ValueError, "Inspect GitHub before retrying"):
+            self.create()
+        self.write.assert_called_once()
+
     def test_rejects_a_signed_archive_from_a_different_source_commit_before_writing(self):
         self.verify_source.side_effect = ValueError("Source archive root or source commit does not match the candidate.")
         with self.assertRaisesRegex(ValueError, "source commit does not match"):

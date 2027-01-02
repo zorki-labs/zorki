@@ -14,7 +14,7 @@ sys.dont_write_bytecode = True
 from archive import ROOT, checksum, package_name
 from assets import BINARY_TARGETS, LEGACY_PROVENANCE, MANIFEST, PROVENANCE, source_name, verified_assets
 from linux_abi import LINUX_LOADERS
-from preflight import verify_checkout
+from preflight import require_tag_for_changed_workflows, verify_checkout
 from release import assemble, formula
 from sbom import load_validator, render_sbom
 from source import BUILD_INPUTS, export_source, verify_source
@@ -134,6 +134,26 @@ class ReleaseTests(unittest.TestCase):
         tree = self.git("rev-parse", "HEAD^{tree}")
         with self.assertRaisesRegex(ValueError, "must identify a commit"):
             verify_checkout(self.repository, "0.1.0", tree, workflow_commit=self.commit)
+
+    def test_draft_preflight_requires_the_tag_when_workflow_files_differ(self):
+        version = "0.1.0"
+        run = mock.Mock(return_value=b"")
+        (self.repository / "README.md").write_text("Synthetic documentation update")
+        self.git("add", "README.md")
+        self.git("update-ref", "refs/remotes/origin/main", self.commit_source())
+        require_tag_for_changed_workflows(self.repository, version, self.commit, run=run)
+        run.assert_not_called()
+
+        workflow = self.repository / ".github/workflows/release.yml"
+        workflow.parent.mkdir(parents=True)
+        workflow.write_text("name: Synthetic workflow\n")
+        self.git("add", ".github/workflows/release.yml")
+        self.git("update-ref", "refs/remotes/origin/main", self.commit_source())
+        with self.assertRaisesRegex(ValueError, "Create and verify the remote tag v0.1.0"):
+            require_tag_for_changed_workflows(self.repository, version, self.commit, run=run)
+        self.assertEqual(run.call_args.args[0][2:5], ["--allow-missing", "v0.1.0", self.commit])
+        run.return_value = (self.commit + "\n").encode("ascii")
+        require_tag_for_changed_workflows(self.repository, version, self.commit, run=run)
 
     def test_draft_rebuild_requires_the_reviewed_manifest_and_formula(self):
         digests = self.assemble()
