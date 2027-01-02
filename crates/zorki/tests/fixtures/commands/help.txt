@@ -30,6 +30,7 @@ Options
 
 Examples
   zorki check .
+  zorki check . --ci
   zorki demo
   zorki demo mcp
   zorki review --packages -v

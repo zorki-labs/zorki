@@ -43,7 +43,7 @@ pub(crate) fn inspect(
         .map_err(InspectError::Manifest)?;
 
     let mut builder = ReviewBuilder::default();
-    let skill = inspect_manifest(&mut builder, &bytes);
+    let skill = inspect_manifest(&mut builder, Ok(&bytes));
     drop(bytes);
     // Keep using the selected handle after reading the manifest.
     scripts_started();
@@ -52,11 +52,14 @@ pub(crate) fn inspect(
     Ok(builder.finish_selected(skill, files, outside))
 }
 
-pub(crate) fn inspect_manifest(builder: &mut ReviewBuilder, bytes: &[u8]) -> Skill {
+pub(crate) fn inspect_manifest(
+    builder: &mut ReviewBuilder,
+    input: Result<&[u8], InputIssue>,
+) -> Skill {
     builder.inspect_skill(
         SkillId::selected_package(),
         "Unnamed Skill".into(),
-        Ok(bytes),
+        input,
         UNCHECKED_RESOURCES,
     )
 }

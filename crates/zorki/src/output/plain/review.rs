@@ -4,9 +4,7 @@ use std::collections::BTreeMap;
 use std::io::{self, Write};
 
 use zorki_core::coverage::{BodyCoverage, Coverage, SkipReason};
-use zorki_core::evidence::{
-    Capability, CapabilityEvidence, Comparison, ComparisonStatus, Evidence,
-};
+use zorki_core::evidence::{CapabilityEvidence, Comparison, ComparisonStatus, Evidence};
 use zorki_core::inventory::{
     InputIssue, Inventory, MetadataIssue, ProjectScope, SkillId, SourceId,
 };
@@ -16,6 +14,7 @@ use zorki_core::skill_review::ReviewReport;
 
 use super::inventory::{origin_text, plural, render_lock_status, safe_text, scope_name, wrapped};
 use super::{layout::Tone, package_review};
+pub(super) use crate::output::capability_label;
 
 pub(crate) fn render_review(
     out: &mut Text<'_>,
@@ -373,16 +372,6 @@ fn render_capabilities(
         }
     }
     Ok(())
-}
-
-pub(super) fn capability_label(capability: Capability) -> &'static str {
-    match capability {
-        Capability::NetworkAccess => "Network access",
-        Capability::ProgramExecution => "Program execution",
-        Capability::FileWrites => "File writes",
-        Capability::DependencyInstallation => "Dependency installation",
-        Capability::CredentialReferences => "Credential references",
-    }
 }
 
 pub(super) fn render_coverage(

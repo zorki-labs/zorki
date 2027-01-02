@@ -91,6 +91,14 @@ Zorki checks the project's Skills, supported scripts and declared MCP
 servers. See the [project check guide](docs/usage.md#check-a-project)
 for supported locations and coverage.
 
+For CI logs, use the same check with counts-only output.
+
+```sh
+zorki check . --ci
+```
+
+See [CI exit statuses](docs/ci.md#check-a-selected-checkout).
+
 ### Check your first Skill
 
 Point Zorki at the directory containing the downloaded Skill's `SKILL.md`.

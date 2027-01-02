@@ -75,11 +75,11 @@ pub(crate) fn render_project(
     out.line(
         "  ",
         &format!(
-            "{} MCP {} · {} configuration {} read",
+            "{} MCP {} · {} configuration {} parsed",
             mcp.declarations,
             plural(mcp.declarations, "declaration", "declarations"),
-            mcp.checked,
-            plural(mcp.checked, "file", "files")
+            mcp.parsed,
+            plural(mcp.parsed, "file", "files")
         ),
     )?;
     if summary.is_empty() {
@@ -164,7 +164,7 @@ fn render_empty(out: &mut Text<'_>) -> io::Result<()> {
 
 fn render_mcp(out: &mut Text<'_>, report: &ProjectReport, verbose: bool) -> io::Result<()> {
     let counts = &report.summary.mcp;
-    if !verbose && counts.checked == 0 && counts.unavailable == 0 {
+    if !verbose && counts.parsed == 0 && counts.unavailable == 0 {
         return Ok(());
     }
     writeln!(out, "\n  Project MCP declarations")?;

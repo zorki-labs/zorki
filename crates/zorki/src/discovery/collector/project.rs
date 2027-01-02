@@ -1,10 +1,12 @@
+mod coverage;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fmt;
 use std::path::Path;
 
 use zorki_core::coverage::Coverage;
-use zorki_core::evidence::{CodeMatch, TextEvidence};
+use zorki_core::evidence::{Capability, CodeMatch, TextEvidence};
 use zorki_core::inventory::{
     InputIssue, Inventory, Notice, ProjectScope, Scope, SkillId, SkillLocation, SourceId,
     build_inventory,
@@ -22,6 +24,7 @@ use super::{manifest, visit_candidates};
 use crate::discovery::metadata_warning_count;
 use crate::discovery::outside;
 use crate::local_fs::{Directory, Identity, ReadBudget};
+use coverage::{GapCounts, GapReason};
 
 pub(crate) struct ProjectReport {
     pub(crate) inventory: Inventory,
@@ -35,9 +38,11 @@ pub(crate) struct ProjectSummary {
     pub(crate) skills: usize,
     pub(crate) reviewed: usize,
     pub(crate) scripts_inspected: usize,
+    pub(crate) script_directories_unavailable: usize,
     pub(crate) findings: usize,
     pub(crate) skill_gaps: usize,
     pub(crate) metadata_warnings: usize,
+    pub(crate) gaps: GapCounts,
     pub(crate) capabilities: CapabilityCounts,
     pub(crate) mcp: McpCounts,
 }
@@ -45,18 +50,35 @@ pub(crate) struct ProjectSummary {
 #[derive(Default)]
 pub(crate) struct CapabilityCounts {
     pub(crate) observed: usize,
+    by_category: [usize; Capability::ALL.len()],
     pub(crate) text: usize,
     pub(crate) code: usize,
     pub(crate) ambiguous: usize,
 }
 
+impl CapabilityCounts {
+    pub(crate) fn categories(&self) -> impl Iterator<Item = (Capability, usize)> + '_ {
+        Capability::ALL
+            .into_iter()
+            .zip(self.by_category)
+            .filter(|&(_, count)| count != 0)
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct McpCounts {
-    pub(crate) checked: usize,
+    pub(crate) parsed: usize,
     pub(crate) declarations: usize,
     pub(crate) unavailable: usize,
     pub(crate) warnings: usize,
-    transport_gaps: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ProjectResult {
+    Empty,
+    Complete,
+    Limited,
+    Partial,
 }
 
 impl ProjectSummary {
@@ -68,7 +90,10 @@ impl ProjectSummary {
             .flat_map(|packages| packages.packages())
             .flat_map(|package| package.matched_capabilities())
         {
-            capabilities.observed += usize::from(sources.is_observed());
+            if sources.is_observed() {
+                capabilities.observed += 1;
+                capabilities.by_category[sources.capability as usize] += 1;
+            }
             capabilities.text += usize::from(!matches!(
                 sources.text,
                 TextEvidence::Absent | TextEvidence::Unknown(_)
@@ -80,54 +105,68 @@ impl ProjectSummary {
             }
         }
 
-        let mcp = McpCounts::new(configurations);
-        let coverage = if mcp.unavailable > 0 || mcp.transport_gaps > 0 {
+        let mut gaps = GapCounts::from_review(review);
+        let skill_gaps = gaps.total();
+        let mcp = McpCounts::new(configurations, &mut gaps);
+        let coverage = if gaps.total() > skill_gaps {
             Coverage::Partial
         } else {
             review.coverage()
         };
+        let packages = review.packages().map(|packages| packages.summary());
         Self {
             coverage,
             skills: review.skill_count(),
             reviewed: review.bodies_reviewed(),
-            scripts_inspected: review
-                .packages()
-                .map_or(0, |packages| packages.summary().inspected),
+            scripts_inspected: packages.map_or(0, |summary| summary.inspected),
+            script_directories_unavailable: packages.map_or(0, |summary| summary.unavailable),
             findings: review.findings().len(),
             skill_gaps: review.gaps().len(),
             metadata_warnings: metadata_warning_count(inventory),
+            gaps,
             capabilities,
             mcp,
         }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.coverage == Coverage::Complete && self.skills == 0 && self.mcp.checked == 0
+        self.coverage == Coverage::Complete && self.skills == 0 && self.mcp.parsed == 0
+    }
+
+    pub(crate) fn result(&self) -> ProjectResult {
+        match self.coverage {
+            Coverage::Complete if self.is_empty() => ProjectResult::Empty,
+            Coverage::Complete => ProjectResult::Complete,
+            Coverage::Limited => ProjectResult::Limited,
+            Coverage::Partial => ProjectResult::Partial,
+        }
     }
 }
 
 impl McpCounts {
-    fn new(configurations: &[McpInput]) -> Self {
+    fn new(configurations: &[McpInput], gaps: &mut GapCounts) -> Self {
         let mut counts = Self::default();
         for input in configurations {
             match &input.result {
                 Ok(declarations) => {
-                    counts.checked += 1;
+                    counts.parsed += 1;
                     counts.declarations += declarations.servers.len();
                     counts.warnings += declarations.warnings.len();
-                    counts.transport_gaps += declarations
-                        .warnings
-                        .iter()
-                        .filter(|warning| {
-                            !matches!(
-                                warning,
-                                Warning::OtherTopLevelSettings | Warning::OtherServerSettings(_)
-                            )
-                        })
-                        .count();
+                    for warning in &declarations.warnings {
+                        match warning {
+                            Warning::OtherTopLevelSettings | Warning::OtherServerSettings(_) => {}
+                            _ => gaps.add(GapReason::McpTransport),
+                        }
+                    }
                 }
                 Err(McpIssue::Input(InputIssue::Missing)) => {}
-                Err(_) => counts.unavailable += 1,
+                Err(issue) => {
+                    counts.unavailable += 1;
+                    gaps.add(match issue {
+                        McpIssue::Input(issue) => GapReason::from(*issue),
+                        McpIssue::Invalid => GapReason::InvalidMcp,
+                    });
+                }
             }
         }
         counts
@@ -224,8 +263,15 @@ impl SkillCheck {
             Ok(bytes) => {
                 location
                     .skills
-                    .push(inspect_manifest(&mut self.builder, &bytes));
+                    .push(inspect_manifest(&mut self.builder, Ok(&bytes)));
                 (location, true)
+            }
+            Err(InputIssue::FileLimit) => {
+                let skill = inspect_manifest(&mut self.builder, Err(InputIssue::FileLimit));
+                self.files
+                    .insert(skill.id().clone(), PackageFiles::ManifestUnavailable);
+                location.skills.push(skill);
+                (location, false)
             }
             Err(InputIssue::Missing) => (location, false),
             Err(issue) => {

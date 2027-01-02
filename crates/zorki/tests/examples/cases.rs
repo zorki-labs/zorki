@@ -168,7 +168,7 @@ fn project_demo_shows_code_evidence_and_project_mcp_separately() {
         "0 in SKILL.md · 1 in code",
         "review[CAP-001]",
         "scripts/format.py:2",
-        "1 MCP declaration · 1 configuration file read",
+        "1 MCP declaration · 1 configuration file parsed",
         "sample-docs",
     ] {
         assert!(output.contains(expected), "{expected}: {output}");

@@ -16,7 +16,7 @@ pub(crate) fn skill_report() -> Inspection {
 
 fn inspect_formatter(script: &[u8]) -> Inspection {
     let mut builder = ReviewBuilder::default();
-    let skill = inspect_manifest(&mut builder, MANIFEST);
+    let skill = inspect_manifest(&mut builder, Ok(MANIFEST));
     // The sample's entire listing is SKILL.md and one direct Python script.
     let files = PackageFiles::Listed(vec![Script {
         path: "scripts/format.py".into(),

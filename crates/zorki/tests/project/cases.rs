@@ -18,6 +18,95 @@ fn check(fixture: &TempDir, path: impl AsRef<Path>, options: &[&str]) -> Output 
         .unwrap()
 }
 
+fn check_ci(fixture: &TempDir, status: i32) -> String {
+    check_ci_at(fixture, ".", status)
+}
+
+fn check_ci_at(fixture: &TempDir, directory: &str, status: i32) -> String {
+    let result = fixture
+        .zorki()
+        .args(["check", directory, "--ci"])
+        .env("CI", "true")
+        .env("PATH", "")
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(status), "{result:?}");
+    assert!(result.stderr.is_empty(), "{result:?}");
+    String::from_utf8(result.stdout).unwrap()
+}
+
+#[test]
+fn oversized_manifest_has_one_gap_in_either_selection() {
+    let fixture = TempDir::new();
+    let directory = ".agents/skills/PRIVATE_large";
+    fixture.write(
+        &format!("{directory}/SKILL.md"),
+        &vec![b'a'; zorki_core::MAX_INPUT_BYTES + 1],
+    );
+
+    let direct = check_ci_at(&fixture, directory, 42);
+    assert_eq!(direct, check_ci(&fixture, 42));
+    for (label, value) in [
+        ("Skills selected", "1"),
+        ("Instruction files reviewed", "0"),
+        ("Scripts inspected", "0"),
+        ("Coverage gaps", "1"),
+        ("Input limit reached", "1"),
+        ("Unavailable script directories", "1"),
+        ("Result", "Partial"),
+    ] {
+        assert_row(&direct, label, value);
+    }
+
+    fixture.write(&format!("{directory}/scripts/PRIVATE_skipped.py"), NETWORK);
+    fixture.write(".agents/skills/report-format/SKILL.md", MANIFEST);
+    fixture.write(".agents/skills/report-format/scripts/format.py", NETWORK);
+    let mixed = check_ci(&fixture, 42);
+    assert_row(&mixed, "Skills selected", "2");
+    assert_row(&mixed, "Instruction files reviewed", "1");
+    assert_row(&mixed, "Scripts inspected", "1");
+    assert_row(&mixed, "Coverage gaps", "1");
+    assert_row(&mixed, "CAP-001 Network access", "1");
+    assert_row(&mixed, "Unavailable script directories", "1");
+    assert_eq!(direct, check_ci_at(&fixture, directory, 42));
+    assert!(!mixed.contains("PRIVATE_"));
+
+    for (target, reviewed) in [(".", "1/2"), (directory, "0/1")] {
+        let output = partial(check(&fixture, target, &[]));
+        assert!(
+            output.contains(&format!("{reviewed} instruction file")),
+            "{output}"
+        );
+        assert!(
+            output.contains("Scripts skipped because the manifest was unavailable"),
+            "{output}"
+        );
+    }
+    let inspect = fixture
+        .with_consent()
+        .args(["inspect", directory, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(inspect.status.code(), Some(1));
+    assert!(inspect.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&inspect.stderr).contains("File exceeds the 1 MiB limit"));
+
+    fixture.write(".mcp.json", b"{");
+    let independent = check_ci(&fixture, 42);
+    assert_row(&independent, "Coverage gaps", "2");
+    assert_row(&independent, "Invalid MCP configuration", "1");
+}
+
+fn assert_row(output: &str, label: &str, value: &str) {
+    assert!(
+        output.lines().any(|line| line
+            .trim_start()
+            .strip_prefix(label)
+            .is_some_and(|rest| rest.starts_with(' ') && rest.trim() == value)),
+        "Expected {label} = {value} in:\n{output}"
+    );
+}
+
 fn partial(result: Output) -> String {
     assert_eq!(result.status.code(), Some(1));
     assert!(result.stderr.is_empty(), "{:?}", result.stderr);
@@ -107,6 +196,12 @@ fn root_and_project_skills_keep_identity_and_attribute_nested_code_once() {
     );
     assert!(!output.contains("synthetic unread code"), "{output}");
     assert_eq!(output, report(check(&fixture, ".", &[])));
+    let ci = check_ci(&fixture, 0);
+    assert_row(&ci, "Skills selected", "4");
+    assert_row(&ci, "Security findings", "1");
+    assert_row(&ci, "CAP-001 Network access", "2");
+    assert_row(&ci, "Possible code listed by name", "1");
+    assert_row(&ci, "Result", "Limited");
 }
 
 #[test]
@@ -186,7 +281,7 @@ enabled_tools = ["SYNTHETIC_TOOL"]
     for expected in [
         "Coverage: Complete",
         "0/0 instruction files reviewed",
-        "3 MCP declarations · 3 configuration files read",
+        "3 MCP declarations · 3 configuration files parsed",
         ".codex/config.toml · Codex",
         ".cursor/mcp.json · Cursor",
         ".mcp.json · Claude Code",
@@ -204,6 +299,10 @@ enabled_tools = ["SYNTHETIC_TOOL"]
     ] {
         assert!(!output.contains(excluded), "{output}");
     }
+    let ci = check_ci(&fixture, 0);
+    assert_row(&ci, "MCP declarations", "3");
+    assert_row(&ci, "MCP configuration files parsed", "3");
+    assert_row(&ci, "Result", "Complete");
 }
 
 #[test]
@@ -301,6 +400,9 @@ fn entry_exhaustion_keeps_prior_results_and_marks_coverage_partial() {
     let output = partial(check(&fixture, ".", &[]));
     assert!(output.contains("Inventory entry limit reached"), "{output}");
     assert!(output.contains("review[CAP-001]"), "{output}");
+    let ci = check_ci(&fixture, 42);
+    assert_row(&ci, "CAP-001 Network access", "1");
+    assert_row(&ci, "Result", "Partial");
 }
 
 #[test]
@@ -309,10 +411,15 @@ fn invalid_arguments_and_consent_precede_opening_the_selected_root() {
     for args in [
         vec!["check"],
         vec!["check", "PRIVATE_missing", "."],
-        vec!["check", "PRIVATE_missing", "--ci"],
         vec!["check", "PRIVATE_missing", "--json"],
         vec!["check", "PRIVATE_missing", "--project", "."],
         vec!["check", "PRIVATE_missing", "-v", "--quiet"],
+        vec!["check", "PRIVATE_missing", "--ci", "-v"],
+        vec!["check", "PRIVATE_missing", "--ci", "-vv"],
+        vec!["--quiet", "check", "PRIVATE_missing", "--ci"],
+        vec!["check", "PRIVATE_missing", "--ci", "--color=always"],
+        vec!["check", "PRIVATE_missing", "--ci", "--json"],
+        vec!["inspect", "PRIVATE_missing", "--ci"],
     ] {
         let result = fixture.zorki().args(&args).output().unwrap();
         assert_eq!(result.status.code(), Some(2), "{args:?}");
@@ -335,6 +442,71 @@ fn invalid_arguments_and_consent_precede_opening_the_selected_root() {
     let unavailable = failure(check(&fixture, "PRIVATE_missing", &[]));
     assert!(unavailable.contains("Selected project directory · Not found"));
     assert!(!unavailable.contains("PRIVATE_"));
+    let unavailable = fixture
+        .zorki()
+        .args(["check", "PRIVATE_missing", "--ci"])
+        .output()
+        .unwrap();
+    assert_eq!(unavailable.status.code(), Some(1));
+    assert_row(
+        &String::from_utf8(unavailable.stdout).unwrap(),
+        "Result",
+        "Failed",
+    );
+    assert_eq!(
+        unavailable.stderr,
+        b"zorki: selected project directory unavailable.\n"
+    );
+}
+
+#[test]
+fn ci_distinguishes_empty_readable_mcp_and_mcp_coverage_gaps() {
+    let fixture = TempDir::new();
+    let empty = check_ci(&fixture, 0);
+    assert_row(&empty, "Result", "Empty");
+    assert_row(&empty, "Coverage gaps", "0");
+
+    fixture.write(".mcp.json", br#"{"mcpServers":{},"PRIVATE_OPTION":true}"#);
+    let readable = check_ci(&fixture, 0);
+    assert_row(&readable, "Result", "Complete");
+    assert_row(&readable, "MCP configuration files parsed", "1");
+    assert_row(&readable, "MCP declarations", "0");
+    assert_row(&readable, "Coverage gaps", "0");
+
+    fixture.write(".mcp.json", br#"{"mcpServers":{"PRIVATE_SERVER":{}}}"#);
+    let unresolved = check_ci(&fixture, 42);
+    assert_row(&unresolved, "Result", "Partial");
+    assert_row(&unresolved, "MCP declarations", "1");
+    assert_row(&unresolved, "Coverage gaps", "1");
+    assert_row(&unresolved, "Unresolved MCP transport", "1");
+    assert!(!unresolved.contains("PRIVATE_"));
+
+    fixture.write(".mcp.json", br#"{"mcpServers":{"PRIVATE_MALFORMED"#);
+    let invalid = check_ci(&fixture, 42);
+    assert_row(&invalid, "Skills selected", "0");
+    assert_row(&invalid, "MCP configuration files parsed", "0");
+    assert_row(&invalid, "Coverage gaps", "1");
+    assert_row(&invalid, "Invalid MCP configuration", "1");
+    assert_row(&invalid, "Result", "Partial");
+    assert!(!invalid.contains("PRIVATE_"));
+    let human = partial(check(&fixture, ".", &[]));
+    assert!(human.contains("0 configuration files parsed"), "{human}");
+}
+
+#[test]
+fn ci_counts_an_interrupted_auxiliary_listing_independently() {
+    let fixture = TempDir::new();
+    fixture.write("SKILL.md", MANIFEST);
+    fixture.write("scripts/format.py", NETWORK);
+    for index in 0..4096 {
+        fixture.write(&format!("resources/resource-{index}.txt"), b"");
+    }
+    let ci = check_ci(&fixture, 42);
+    assert_row(&ci, "Instruction files reviewed", "1");
+    assert_row(&ci, "Scripts inspected", "1");
+    assert_row(&ci, "Coverage gaps", "1");
+    assert_row(&ci, "Input limit reached", "1");
+    assert_row(&ci, "Result", "Partial");
 }
 
 #[test]
@@ -463,6 +635,10 @@ fn ambiguous_code_is_counted_separately_even_when_instructions_match() {
         only_candidate.contains("0 in code · 1 ambiguous candidate"),
         "{only_candidate}"
     );
+    let ci = check_ci(&fixture, 0);
+    assert_row(&ci, "Capability observations", "0");
+    assert_row(&ci, "Ambiguous candidates", "1");
+    assert!(!ci.contains("CAP-001"));
 
     fixture.write(
         "SKILL.md",
@@ -477,4 +653,8 @@ fn ambiguous_code_is_counted_separately_even_when_instructions_match() {
         observed_instructions.contains("1 in SKILL.md · 0 in code · 1 ambiguous candidate"),
         "{observed_instructions}"
     );
+    let ci = check_ci(&fixture, 0);
+    assert_row(&ci, "CAP-001 Network access", "1");
+    assert_row(&ci, "Capability observations", "1");
+    assert_row(&ci, "Ambiguous candidates", "1");
 }

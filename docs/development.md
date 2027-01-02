@@ -99,9 +99,9 @@ The second block runs the distribution suites, smoke-tests a fresh
 archive, validates the extracted CLI's JSON v1 output, and exercises the
 [GitLab pilot](../examples/gitlab-ci/README.md) with synthetic data.
 The JSON check also simulates GitHub Actions and GitLab CI/CD with pipes and a
-pseudo-terminal. The adapter pilot uses a packaged CLI and checks its
-counts-only output. These local runs exercise the provider environments.
-Hosted checks run separately.
+pseudo-terminal. It compares native project summaries with the adapter on
+equivalent Skill selections. The adapter pilot uses a packaged CLI and checks
+its counts-only output. Hosted checks run separately.
 
 ```sh
 export ZORKI_CYCLONEDX_SCHEMA_DIR="$ci_tmp/cyclonedx-1.6"

@@ -19,6 +19,7 @@ use zorki_core::coverage::Coverage;
 use zorki_core::mcp::{AnalysisError, ErrorKind, Format, Report, SourceRole, diff, scan};
 
 use args::{Args, Command, DemoScenario};
+use discovery::project::ProjectResult;
 use discovery::{DiscoveryPlan, RequestedEvidence};
 use output::plain;
 use terminal::{Console, Phase};
@@ -28,6 +29,14 @@ fn main() -> ExitCode {
         Ok(args) => args,
         Err(status) => return status,
     };
+    if let Some(Command::Check {
+        directory,
+        ci: true,
+        ..
+    }) = &args.command
+    {
+        return check_project_ci(directory);
+    }
     let console = Console::detect(&args);
     if let Err(status) = check_output_consent(&args, console) {
         return status;
@@ -81,9 +90,9 @@ fn execute(command: Option<Command>, console: Console) -> ExitCode {
                 plain::render_review(out, &inventory, &report, detail.verbose > 0)
             })
         }
-        Some(Command::Check { directory, detail }) => {
-            check_project(console, &directory, detail.verbose > 0)
-        }
+        Some(Command::Check {
+            directory, detail, ..
+        }) => check_project(console, &directory, detail.verbose > 0),
         Some(Command::Inspect {
             directory,
             detail,
@@ -222,13 +231,40 @@ fn check_project(console: Console, directory: &Path, verbose: bool) -> ExitCode 
             return ExitCode::FAILURE;
         }
     };
-    let status = match report.summary.coverage {
-        Coverage::Complete | Coverage::Limited => ExitCode::SUCCESS,
-        Coverage::Partial => ExitCode::FAILURE,
+    let status = match report.summary.result() {
+        ProjectResult::Empty | ProjectResult::Complete | ProjectResult::Limited => {
+            ExitCode::SUCCESS
+        }
+        ProjectResult::Partial => ExitCode::FAILURE,
     };
     print_text(console, status, Some(elapsed), |out| {
         plain::render_project(out, &report, verbose)
     })
+}
+
+fn check_project_ci(directory: &Path) -> ExitCode {
+    let result = discovery::project::check(directory, || {}).map(|report| report.summary);
+    let mut out = BufWriter::new(io::stdout().lock());
+    let written = match result {
+        Ok(summary) => output::project_ci::render(&mut out, &summary),
+        Err(_) => {
+            let _ = writeln!(
+                io::stderr().lock(),
+                "zorki: selected project directory unavailable."
+            );
+            output::project_ci::render_failed(&mut out)
+        }
+    };
+    match written.and_then(|status| out.flush().map(|()| status)) {
+        Ok(status) => status,
+        Err(_) => {
+            let _ = writeln!(
+                io::stderr().lock(),
+                "zorki: could not write project check summary."
+            );
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn inspect_package(console: Console, directory: &Path, verbose: bool, json: bool) -> ExitCode {

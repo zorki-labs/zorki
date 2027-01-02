@@ -243,9 +243,11 @@ redirection. See the [JSON v1 contract](schemas/README.md).
 
 ## Explicit project check
 
-`check DIR` validates arguments and redirected-output consent before opening
-the selected directory. It uses no-follow directory handles and supports the
-same local paths as explicit package inspection.
+`check DIR` validates arguments and human-output consent before opening the
+selected directory. `check DIR --ci` explicitly authorizes that same selection
+for a counts-only report. Runner environment variables do not authorize reads.
+Both modes use no-follow directory handles and support the same local paths as
+explicit package inspection.
 
 | Surface | Boundary |
 | --- | --- |
@@ -253,11 +255,14 @@ same local paths as explicit package inspection.
 | Content reads | The root `SKILL.md`, the manifests in direct child directories under the three registered project Skill groups, supported direct package scripts, and `.codex/config.toml`, `.cursor/mcp.json` and `.mcp.json`. Lock metadata stays outside the read set. |
 | Names | Each selected Skill receives the bounded listing of possible code outside `scripts/`. When the project root is a Skill, a nested selected package owns its own listing. Names outside the analysis scope are evidence of possible code only. |
 | Limits | The invocation shares one 4,096-entry and 16 MiB read budget. Each file has a 1 MiB limit. Fixed input and script reads take priority over name-only listings. Skipped and unverified inputs remain visible. Missing optional locations do not create gaps. |
-| Disclosure | Human reports may contain names, escaped relative paths, matching line numbers, declaration labels and transport categories. Absolute roots, raw configuration, commands, URLs, credentials and parser messages are absent. Quiet output uses counts. |
-| Effects | Reports stay in memory and go to stdout. The check performs no writes, network requests, variable expansion or subprocess execution. |
+| Disclosure | Human reports may contain names, escaped relative paths, matching line numbers, declaration labels and transport categories. Quiet human output uses counts and requires the same consent. The CI renderer receives only aggregate counts, fixed categories and the result. It emits fixed diagnostics, with no names, paths, input values, raw errors, timing or runner commands on either stream. |
+| Effects | Reports stay in memory and go to stdout. The check performs no writes to project or runner command files, network requests, variable expansion or subprocess execution. |
 
 The project report retains MCP declaration names, transport categories and
 warnings. Tool filters and their names are discarded after parsing.
+A confirmed regular manifest over the per-file limit remains selected.
+Its scripts and auxiliary names stay uninspected because its manifest was
+unavailable. The CI summary counts the size limit once.
 A declaration reports only the settings observed in its source. It gives no
 evidence of effective enablement, tool availability, execution or data transfer.
 Read errors use fixed reasons. See the [user guide](docs/usage.md#check-a-project)

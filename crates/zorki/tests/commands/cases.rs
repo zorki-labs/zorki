@@ -12,7 +12,7 @@ use super::{failure, report};
 
 const CONSENT: &str = "--allow-redirected-output";
 const COMMANDS: &[&str] = &[
-    "list", "review", "snapshot", "changes", "inspect", "scan", "diff", "explain", "demo",
+    "list", "review", "snapshot", "changes", "check", "inspect", "scan", "diff", "explain", "demo",
 ];
 const MANIFEST: &[u8] = include_bytes!("../fixtures/packages/report-format.md");
 const NETWORK: &[u8] = include_bytes!("../fixtures/packages/network.txt");
@@ -45,9 +45,12 @@ fn help_groups_the_available_commands_and_works_in_ci() {
         if *command == "changes" {
             assert!(flags.contains("Use 'zorki diff BEFORE AFTER'"));
         }
+        if *command == "check" {
+            assert!(flags.contains("42  Partial check with --ci"));
+        }
         assert_width(&flags);
     }
-    for unavailable in ["check", "policy", "json", "sarif"] {
+    for unavailable in ["policy", "json", "sarif"] {
         assert_eq!(f.run_ci(&[unavailable]).status.code(), Some(2));
     }
     assert_eq!(report(f.run_ci(&["-h"])), help);

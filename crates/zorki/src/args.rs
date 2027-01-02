@@ -41,6 +41,7 @@ Options
 
 Examples
   zorki check .
+  zorki check . --ci
   zorki demo
   zorki demo mcp
   zorki review --packages -v
@@ -151,7 +152,7 @@ pub(crate) enum Command {
     /// Check a directory for project Skills and MCP declarations.
     #[command(
         long_about = "Check an explicitly selected directory for Skills and MCP declarations.\nReads the root Skill, known project Skill locations, supported scripts and\nfixed project MCP files. Uses project sources only. -v adds coverage details.",
-        after_help = "Example\n  zorki check .\n\nRedirected output and CI require --allow-redirected-output before reading.\n\nExit status\n  0  Complete or limited check, including findings or an empty project\n  1  Unavailable or partial check, output failure, or consent required\n  2  Invalid arguments"
+        after_help = "Examples\n  zorki check .\n  zorki check . --ci\n\nHuman reports require --allow-redirected-output in CI or when redirected.\n--ci allows the selected project read for counts-only output.\n\nExit status\n   0  Complete, limited or empty check, including findings\n   1  Unavailable root, output failure, consent required or partial human check\n   2  Invalid arguments\n  42  Partial check with --ci"
     )]
     Check {
         /// Directory to check.
@@ -159,6 +160,9 @@ pub(crate) enum Command {
         directory: PathBuf,
         #[command(flatten)]
         detail: Detail,
+        /// Write a counts-only summary for CI and redirected output.
+        #[arg(long, conflicts_with = "verbose")]
+        ci: bool,
     },
     /// Review one downloaded Skill and its supported scripts.
     #[command(
@@ -288,6 +292,13 @@ impl Command {
 pub(crate) fn parse() -> Result<Args, ExitCode> {
     let args = Args::try_parse().map_err(render_argument_error)?;
     validate_global_options()?;
+    if matches!(args.command, Some(Command::Check { ci: true, .. }))
+        && (args.quiet || matches!(args.color, Color::Always))
+    {
+        return Err(argument_error(
+            "check --ci excludes --quiet and --color always",
+        ));
+    }
     if args.verbosity() > 2 {
         return Err(argument_error("use -v or -vv"));
     }

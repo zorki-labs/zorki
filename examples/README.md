@@ -24,6 +24,7 @@ For a downstream merge request job, see the [GitLab CI pilot](gitlab-ci/README.m
 | [What changed in a Skill update?](#what-changed-in-a-skill-update) | `sh examples/demo.sh changes` | `snapshot --packages`, `changes --packages` |
 | [What evidence does a skipped file leave?](#what-evidence-does-a-skipped-file-leave) | `sh examples/demo.sh partial` | `snapshot --packages`, `changes --packages` |
 | [Check a synthetic project](#check-a-synthetic-project) | `sh examples/demo.sh project` | `check .` |
+| [Check a synthetic project](#check-a-synthetic-project) | `sh examples/demo.sh project-ci` | `check . --ci` |
 | [What can a Skill do before I install it?](#what-can-a-skill-do-before-i-install-it) | `sh examples/demo.sh inspect` | `inspect DIR` |
 | [What did script analysis add?](#what-did-script-analysis-add) | `sh examples/demo.sh network` | `review`, `review --packages` |
 | [Do the user and project copies agree?](#do-the-user-and-project-copies-agree) | `sh examples/demo.sh copies` | `review` |
@@ -76,6 +77,13 @@ Claude Code declaration in `.mcp.json`. Look for one MCP declaration and
 formatter's instructions promise local processing. Review whether the script
 needs a network request. The MCP count describes a declaration, while the
 capability is a separate observation about the script.
+
+```sh
+sh examples/demo.sh project-ci
+```
+
+This runs the same check and prints the counts-only summary. Expect one
+CAP-001 observation with code evidence, one MCP declaration, and exit 0.
 
 ## What can a Skill do before I install it?
 

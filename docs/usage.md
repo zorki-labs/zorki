@@ -39,6 +39,10 @@ Use `-v` for evidence and coverage details or `--quiet` for counts.
 The [offline project example](../examples/README.md#check-a-synthetic-project)
 shows one code capability, zero findings, and one MCP declaration.
 
+Use `zorki check . --ci` for a counts-only summary in CI or through a pipe.
+The [CI guide](ci.md#check-a-selected-checkout) describes its separate exit
+statuses and output contract.
+
 ## Check a Skill before you install it
 
 Download the Skill without installing it, then pass the directory that
@@ -183,10 +187,11 @@ earlier. Zorki cannot tell which version applies, so read the cited line.
 
 | Command | 0 | 1 | 2 |
 | --- | --- | --- | --- |
-| `check`, `inspect`, `changes` | Finished, including findings or changes | Partial result, or unavailable input, state or output | Invalid arguments |
+| Human `check`, `inspect`, `changes` | Finished, including findings or changes | Partial result, or unavailable input, state or output | Invalid arguments |
 | `list`, `review` | Report produced, including findings or partial coverage | No report | Invalid arguments |
 
-Findings do not fail a command. See [CI and JSON](ci.md) for automation.
+Findings do not fail a command. `check --ci` uses exit 42 for partial
+coverage. See [CI and JSON](ci.md) for automation.
 
 ## Terminal output
 
@@ -218,4 +223,4 @@ option.
 zorki review --packages --allow-redirected-output > review.txt
 ```
 
-`explain`, `demo`, `scan` and `diff` do not need it.
+`check --ci`, `explain`, `demo`, `scan` and `diff` do not need it.

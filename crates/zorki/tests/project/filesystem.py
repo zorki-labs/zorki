@@ -3,6 +3,8 @@
 import argparse
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -19,6 +21,15 @@ def write(path, text):
 def skill(directory, script):
     write(directory / "SKILL.md", MANIFEST)
     write(directory / f"scripts/{script}.py", SCRIPT)
+
+
+def file_operations(events):
+    return [
+        re.sub(r", 0x[0-9a-f]+ /\*", ", <buffer> /*", line[line.index(operation):])
+        for line in events.splitlines()
+        for operation in ("openat(", "getdents64(")
+        if operation in line and '"/proc/self/maps"' not in line
+    ]
 
 
 def check_boundary(binary, root):
@@ -42,7 +53,7 @@ def check_boundary(binary, root):
         "USERPROFILE": str(home),
         "CODEX_HOME": str(codex),
         "ZORKI_STATE_DIR": str(state),
-        "PATH": os.defpath,
+        "PATH": "",
         "LC_ALL": "C",
     }
 
@@ -53,7 +64,7 @@ def check_boundary(binary, root):
             args.append("--allow-redirected-output")
         result = subprocess.run(
             [
-                "strace", "-f", "-qq", "-yy", "-s", "512",
+                shutil.which("strace"), "-f", "-qq", "-yy", "-s", "512",
                 "-e", "trace=%file,%network,getdents64,execve,execveat",
                 "-o", str(trace_path), *args,
             ],
@@ -79,12 +90,25 @@ def check_boundary(binary, root):
     assert not any(operation in events for operation in ("socket(", "connect(", "execveat(")), events
     assert (state / "keep").read_text(encoding="utf-8") == "synthetic state\n"
 
+    native, native_events = trace("check", ".", "--ci", consent=False)
+    assert native.returncode == 0 and not native.stderr, native
+    assert "CAP-001 Network access" in native.stdout and "project_script.py" not in native.stdout
+    assert file_operations(native_events) == file_operations(events)
+    assert native_events.count("execve(") == 1, native_events
+    assert not any(
+        operation in native_events for operation in ("socket(", "connect(", "execveat(")
+    ), native_events
+
     selected_home, events = trace("check", str(home))
     assert selected_home.returncode == 0 and not selected_home.stderr, selected_home
     assert "home_script.py:2" in selected_home.stdout and "home_script.py" in events
     assert "home-private" not in events and "override-decoy" not in events, events
 
-    for args, status in ((["check", ".", "--quiet"], 1), (["check", ".", "--json"], 2)):
+    for args, status in (
+        (["check", ".", "--quiet"], 1), (["check", ".", "--json"], 2),
+        (["check", ".", "--ci", "--quiet"], 2), (["check", ".", "--ci", "-vv"], 2),
+        (["check", ".", "--ci", "--color=always"], 2),
+    ):
         refused, events = trace(*args, consent=False)
         assert refused.returncode == status and not refused.stdout, refused
         assert all(name not in events for name in ("SKILL.md", ".mcp.json", "project_script.py")), events
@@ -115,6 +139,20 @@ def check_boundary(binary, root):
     ), events
     (selected / "SKILL.md").unlink()
 
+    oversized = selected / ".agents/skills/large"
+    write(oversized / "SKILL.md", "a" * (1024 * 1024 + 1))
+    write(oversized / "scripts/uninspected.py", SCRIPT)
+    for target in (".", ".agents/skills/large"):
+        partial_ci, events = trace("check", target, "--ci", consent=False)
+        assert partial_ci.returncode == 42 and not partial_ci.stderr, partial_ci
+        assert "Input limit reached" in partial_ci.stdout
+        assert "Unavailable script directories" in partial_ci.stdout
+        assert "uninspected.py" not in events and f'<{oversized}>, "scripts"' not in events
+        assert not any(
+            "getdents64(" in event and f"<{oversized}>" in event
+            for event in events.splitlines()
+        ), events
+
     unreadable = selected / ".cursor/skills/unreadable"
     skill(unreadable, "permission_decoy")
     unreadable.chmod(0)
@@ -123,6 +161,10 @@ def check_boundary(binary, root):
         assert partial.returncode == 1 and not partial.stderr, partial
         assert "Coverage: Partial" in partial.stdout and "project_script.py:2" in partial.stdout, partial
         assert "EACCES" in events and "permission_decoy.py" not in events, events
+        native_partial, native_events = trace("check", ".", "--ci", consent=False)
+        assert native_partial.returncode == 42 and not native_partial.stderr, native_partial
+        assert "CAP-001 Network access" in native_partial.stdout and "unreadable" not in native_partial.stdout
+        assert file_operations(native_events) == file_operations(events)
 
         failed, events = trace("check", ".cursor/skills/unreadable")
         assert failed.returncode == 1 and not failed.stdout, failed
