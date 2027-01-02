@@ -180,7 +180,7 @@ def package_name(version, target):
     return f"zorki-{version}-{PACKAGE_PLATFORMS[target]}"
 
 
-def verify(path, destination=None, *, verify_linux_abi=False):
+def verify(path, destination=None, *, verify_linux_abi=False, reviewed_sha256=None):
     identity = ARCHIVE_NAME.fullmatch(path.name)
     if identity is None:
         raise ValueError("Expected a Zorki CLI archive filename.")
@@ -190,6 +190,8 @@ def verify(path, destination=None, *, verify_linux_abi=False):
     # Validate exactly the bytes that the parser will consume.
     if read_regular(path.with_name(path.name + ".sha256"), 512) != checksum(path.name, data):
         raise ValueError("SHA-256 checksum or checksum filename mismatch.")
+    if reviewed_sha256 is not None and hashlib.sha256(data).hexdigest() != reviewed_sha256:
+        raise ValueError("Archive SHA-256 does not match the reviewed manifest.")
 
     package = identity["package"]
     target = ARCHIVE_TARGETS[identity["platform"]]

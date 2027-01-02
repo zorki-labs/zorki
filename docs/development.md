@@ -246,7 +246,7 @@ Mount the archive and checksum plus copies of `archive.py` and `check.py`.
 Keep the checkout outside the runtime mount. For the plain and JSON
 comparison from the checkout, invoke `sh examples/demo.sh inspect BINARY`
 and `sh examples/demo.sh json BINARY` with the extracted executable.
-Run the nine [examples](../examples/README.md) with that executable as well.
+Run the [examples](../examples/README.md) with that executable as well.
 
 For an offline source installation check, select a new user-owned root.
 
@@ -261,6 +261,68 @@ Record the source revision, local changes, archive sizes and hashes, target
 runtime and test results. Keep artifacts and synthetic reports under
 `target/dist/`. See [Install on Linux](installation.md#install-on-linux)
 for recipient commands.
+
+## Build and verify a local OCI image
+
+Build the Linux release archives with the [existing archive tooling](#build-a-local-archive)
+from one reviewed commit. Keep each archive beside its `.sha256` file.
+Use Docker with Buildx, a multi-platform image store and API 1.49 or later
+on the client and server. Install Python 3 and GNU `readelf` or `greadelf`
+on the build host. The verification runs both Linux architectures, so use
+a builder that can execute both or has emulation enabled. See the
+[Docker image inspect API requirement](https://docs.docker.com/reference/cli/docker/image/inspect/)
+and [Docker Engine API version matrix](https://docs.docker.com/reference/api/engine/).
+
+Review a single input manifest that ties both archive hashes to the full
+source commit. For release assets, confirm the archive hashes against the
+release manifest and verify the source attestation before approving the
+input manifest. The local manifest has this shape.
+
+```json
+{
+  "version": "0.1.1",
+  "sourceCommit": "<full-reviewed-git-sha>",
+  "archives": {
+    "zorki-0.1.1-linux-amd64.tar.gz": "<reviewed-amd64-sha256>",
+    "zorki-0.1.1-linux-arm64.tar.gz": "<reviewed-arm64-sha256>"
+  }
+}
+```
+
+Use the SHA-256 recorded when that manifest was approved.
+
+```sh
+version=0.1.1
+python3 tools/distribution/oci.py --version "$version" \
+  --source-commit "$reviewed_source_sha" --tag zorki:local \
+  --manifest /path/to/reviewed-oci-inputs.json \
+  --manifest-sha256 "$reviewed_manifest_sha256" \
+  --amd64 "path/to/zorki-$version-linux-amd64.tar.gz" \
+  --arm64 "path/to/zorki-$version-linux-arm64.tar.gz"
+```
+
+The command verifies both archives against the reviewed manifest and checks
+their Linux ABI. It stages the verified executables and notices and loads
+the image for `linux/amd64` and `linux/arm64` under a temporary tag. It
+checks the installed binaries and notices against the archives, compares
+CLI output with both extracted binaries, and runs a synthetic job supplied
+to `sh` on stdin. After both platforms pass it assigns the requested tag.
+Add `--samples 12` to measure startup with the image already loaded.
+
+```sh
+docker run --rm --network none --read-only \
+  --mount "type=bind,source=$PWD,target=/workspace,readonly" \
+  zorki:local zorki check /workspace --ci
+```
+
+The image uses a numeric non-root UID and GID of 65532. The mounted checkout
+must be readable and its directories searchable by that user. The local
+verification includes a restricted mount and checks that it fails safely.
+Bind sources must exist on the Docker daemon host. A missing source fails
+before the container starts. See [Docker bind mounts](https://docs.docker.com/engine/storage/bind-mounts/#syntax).
+BusyBox provides `sh` and `grep`. The two pinned bases supply glibc and
+`libgcc_s`. Python and build tools are used on the host only.
+See the [GitLab Docker executor requirements](https://docs.gitlab.com/runner/executors/docker/#configure-a-docker-entrypoint).
 
 ## Core public API
 
