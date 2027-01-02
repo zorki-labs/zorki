@@ -154,7 +154,7 @@ pub(crate) fn render_inventory(
                     out.line("  ", &format!("{location} · {status}"))?;
                 }
                 if snapshot.servers.is_empty() {
-                    render_warnings(out, snapshot)?;
+                    render_warnings(out, snapshot.format, &snapshot.warnings)?;
                 }
             }
             Err(error @ (ConfigurationIssue::Invalid(_) | ConfigurationIssue::TooLarge)) => {
@@ -200,7 +200,7 @@ pub(crate) fn render_inventory(
                     candidate.location
                 )?;
                 render_servers(out, snapshot, None)?;
-                render_warnings(out, snapshot)?;
+                render_warnings(out, snapshot.format, &snapshot.warnings)?;
             }
         }
     }

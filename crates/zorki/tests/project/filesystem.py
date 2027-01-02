@@ -94,8 +94,20 @@ def check_boundary(binary, root):
     assert mixed.returncode == 0 and not mixed.stderr, mixed
     assert "2/2 instruction" in mixed.stdout and "root_script.py:2" in mixed.stdout
     assert "recursive_decoy.py" in mixed.stdout  # Listed as possible code only.
+    events = events.splitlines()
+    nested = selected / ".agents/skills/formatter"
+    first_listing = next(
+        index for index, event in enumerate(events)
+        if "getdents64(" in event and f"<{nested}>" in event
+    )
+    for name in ("project_script.py", "root_script.py"):
+        opened = [
+            index for index, event in enumerate(events)
+            if "openat(" in event and f'"{name}"' in event
+        ]
+        assert opened and max(opened) < first_listing, (name, events)
     unrelated = selected / "unregistered/deep"
-    opens = [line for line in events.splitlines() if "openat(" in line]
+    opens = [event for event in events if "openat(" in event]
     assert not any(
         f'<{unrelated}>, "SKILL.md"' in event
         or f'<{unrelated}/scripts>, "recursive_decoy.py"' in event

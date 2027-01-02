@@ -2129,6 +2129,7 @@ pub fn zorki_core::mcp::Report::after(&self) -> &zorki_core::mcp::Snapshot
 pub fn zorki_core::mcp::Report::before(&self) -> core::option::Option<&zorki_core::mcp::Snapshot>
 pub fn zorki_core::mcp::Report::change_count(&self) -> usize
 pub fn zorki_core::mcp::Report::changes(&self) -> &[zorki_core::mcp::ServerChanges]
+pub fn zorki_core::mcp::Report::into_after(self) -> zorki_core::mcp::Snapshot
 impl core::cmp::Eq for zorki_core::mcp::Report
 impl core::cmp::PartialEq for zorki_core::mcp::Report
 pub fn zorki_core::mcp::Report::eq(&self, &Self) -> bool

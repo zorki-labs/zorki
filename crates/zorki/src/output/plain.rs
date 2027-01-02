@@ -109,7 +109,7 @@ pub(crate) fn render(out: &mut Text<'_>, report: &Report, demo: bool) -> io::Res
             role(snapshot.role),
             snapshot.label
         )?;
-        render_warnings(out, snapshot)?;
+        render_warnings(out, snapshot.format, &snapshot.warnings)?;
     }
 
     writeln!(out)?;
@@ -129,42 +129,42 @@ pub(crate) fn render(out: &mut Text<'_>, report: &Report, demo: bool) -> io::Res
     Ok(())
 }
 
-fn render_warnings(out: &mut Text<'_>, snapshot: &Snapshot) -> io::Result<()> {
-    for warning in &snapshot.warnings {
+fn render_warnings(out: &mut Text<'_>, format: Format, warnings: &[Warning]) -> io::Result<()> {
+    for warning in warnings {
         match warning {
             Warning::OtherTopLevelSettings => {
                 writeln!(
                     out,
                     "  Settings outside {} were skipped.",
-                    snapshot.format.server_section()
+                    format.server_section()
                 )?;
             }
             Warning::OtherServerSettings(name) => {
                 writeln!(
                     out,
                     "  {} has settings outside the supported fields.",
-                    terminal_key(snapshot.format, name)
+                    terminal_key(format, name)
                 )?;
             }
             Warning::MissingTransport(name) => {
                 writeln!(
                     out,
                     "  {} declares neither command nor url.",
-                    terminal_key(snapshot.format, name)
+                    terminal_key(format, name)
                 )?;
             }
             Warning::AmbiguousTransport(name) => {
                 writeln!(
                     out,
                     "  {} declares both command and url.",
-                    terminal_key(snapshot.format, name)
+                    terminal_key(format, name)
                 )?;
             }
             Warning::UnknownTransport(name) => {
                 writeln!(
                     out,
                     "  {} has an unknown or inconsistent transport declaration.",
-                    terminal_key(snapshot.format, name)
+                    terminal_key(format, name)
                 )?;
             }
             _ => writeln!(out, "  Some settings could not be analyzed.")?,

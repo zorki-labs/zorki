@@ -4,20 +4,22 @@ use std::fmt;
 use std::path::Path;
 
 use zorki_core::coverage::Coverage;
+use zorki_core::evidence::{CodeMatch, TextEvidence};
 use zorki_core::inventory::{
     InputIssue, Inventory, Notice, ProjectScope, Scope, SkillId, SkillLocation, SourceId,
     build_inventory,
 };
-use zorki_core::mcp::{Format, Report, Source, Warning, scan};
+use zorki_core::mcp::{Format, Source, Transport, Warning, scan};
 use zorki_core::skill_package::{OutsideCode, PackageFiles};
 use zorki_core::skill_review::{ReviewBuilder, ReviewReport};
 
 use super::super::locations::{SkillGroup, open_relative};
-use super::super::packages::ScriptScanner;
+use super::super::packages::{ScriptScanner, open_verified_package};
 use super::super::registry::{PROJECT_CONFIGURATIONS, project_skill_groups};
 use super::super::selected::{MANIFEST, inspect_manifest};
 use super::super::shared::{MAX_ENTRIES, MAX_TOTAL_BYTES, UNCHECKED_RESOURCES};
 use super::{manifest, visit_candidates};
+use crate::discovery::metadata_warning_count;
 use crate::discovery::outside;
 use crate::local_fs::{Directory, Identity, ReadBudget};
 
@@ -25,6 +27,27 @@ pub(crate) struct ProjectReport {
     pub(crate) inventory: Inventory,
     pub(crate) review: ReviewReport,
     pub(crate) configurations: Vec<McpInput>,
+    pub(crate) summary: ProjectSummary,
+}
+
+pub(crate) struct ProjectSummary {
+    pub(crate) coverage: Coverage,
+    pub(crate) skills: usize,
+    pub(crate) reviewed: usize,
+    pub(crate) scripts_inspected: usize,
+    pub(crate) findings: usize,
+    pub(crate) skill_gaps: usize,
+    pub(crate) metadata_warnings: usize,
+    pub(crate) capabilities: CapabilityCounts,
+    pub(crate) mcp: McpCounts,
+}
+
+#[derive(Default)]
+pub(crate) struct CapabilityCounts {
+    pub(crate) observed: usize,
+    pub(crate) text: usize,
+    pub(crate) code: usize,
+    pub(crate) ambiguous: usize,
 }
 
 #[derive(Default)]
@@ -36,17 +59,63 @@ pub(crate) struct McpCounts {
     transport_gaps: usize,
 }
 
-impl ProjectReport {
-    pub(crate) fn mcp_counts(&self) -> McpCounts {
-        let mut counts = McpCounts::default();
-        for input in &self.configurations {
+impl ProjectSummary {
+    fn new(inventory: &Inventory, review: &ReviewReport, configurations: &[McpInput]) -> Self {
+        let mut capabilities = CapabilityCounts::default();
+        for sources in review
+            .packages()
+            .into_iter()
+            .flat_map(|packages| packages.packages())
+            .flat_map(|package| package.matched_capabilities())
+        {
+            capabilities.observed += usize::from(sources.is_observed());
+            capabilities.text += usize::from(!matches!(
+                sources.text,
+                TextEvidence::Absent | TextEvidence::Unknown(_)
+            ));
+            match sources.code_match() {
+                CodeMatch::Observed => capabilities.code += 1,
+                CodeMatch::Ambiguous => capabilities.ambiguous += 1,
+                _ => {}
+            }
+        }
+
+        let mcp = McpCounts::new(configurations);
+        let coverage = if mcp.unavailable > 0 || mcp.transport_gaps > 0 {
+            Coverage::Partial
+        } else {
+            review.coverage()
+        };
+        Self {
+            coverage,
+            skills: review.skill_count(),
+            reviewed: review.bodies_reviewed(),
+            scripts_inspected: review
+                .packages()
+                .map_or(0, |packages| packages.summary().inspected),
+            findings: review.findings().len(),
+            skill_gaps: review.gaps().len(),
+            metadata_warnings: metadata_warning_count(inventory),
+            capabilities,
+            mcp,
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.coverage == Coverage::Complete && self.skills == 0 && self.mcp.checked == 0
+    }
+}
+
+impl McpCounts {
+    fn new(configurations: &[McpInput]) -> Self {
+        let mut counts = Self::default();
+        for input in configurations {
             match &input.result {
-                Ok(report) => {
-                    let snapshot = report.after();
+                Ok(declarations) => {
                     counts.checked += 1;
-                    counts.declarations += snapshot.servers.len();
-                    counts.warnings += snapshot.warnings.len();
-                    counts.transport_gaps += snapshot
+                    counts.declarations += declarations.servers.len();
+                    counts.warnings += declarations.warnings.len();
+                    counts.transport_gaps += declarations
                         .warnings
                         .iter()
                         .filter(|warning| {
@@ -63,20 +132,18 @@ impl ProjectReport {
         }
         counts
     }
-
-    pub(crate) fn coverage(&self, mcp: &McpCounts) -> Coverage {
-        if mcp.unavailable > 0 || mcp.transport_gaps > 0 {
-            Coverage::Partial
-        } else {
-            self.review.coverage()
-        }
-    }
 }
 
 pub(crate) struct McpInput {
     pub(crate) path: &'static str,
     pub(crate) format: Format,
-    pub(crate) result: Result<Report, McpIssue>,
+    pub(crate) result: Result<McpDeclarations, McpIssue>,
+}
+
+#[derive(Debug)]
+pub(crate) struct McpDeclarations {
+    pub(crate) servers: Vec<(String, Transport)>,
+    pub(crate) warnings: Vec<Warning>,
 }
 
 #[derive(Debug)]
@@ -99,7 +166,8 @@ struct SkillCheck {
     builder: ReviewBuilder,
     scanner: ScriptScanner,
     files: BTreeMap<SkillId, PackageFiles>,
-    listings: BTreeMap<SkillId, OutsideCode>,
+    listing_parents: BTreeMap<SourceId, Directory>,
+    pending_listings: BTreeMap<SkillId, Result<Identity, InputIssue>>,
     selected: BTreeSet<Identity>,
 }
 
@@ -115,28 +183,30 @@ pub(crate) fn check(
 
     let mut skills = SkillCheck::default();
     let (root_location, root_manifest_read) = skills.root_manifest(&root, &mut budget);
-    let configurations = PROJECT_CONFIGURATIONS
+    let configurations: Vec<_> = PROJECT_CONFIGURATIONS
         .into_iter()
         .map(|(path, format)| read_configuration(&root, path, format, &mut budget))
         .collect();
     packages_started();
     let mut locations = vec![root_location];
     locations.extend(project_skill_groups().map(|group| skills.group(&root, group, &mut budget)));
-    // Keep the repository-wide name listing behind all fixed sources and
-    // attribute nested selected packages to their own reviews.
     if root_manifest_read {
-        skills.inspect_package(&SkillId::selected_package(), &root, &mut budget);
+        skills.inspect_scripts(&SkillId::selected_package(), &root, &mut budget);
     }
 
+    // Spend the remaining entries on auxiliary names only after all fixed
+    // sources and supported scripts have had a chance to use the budget.
+    let listings = skills.list_packages(&root, root_manifest_read, &mut budget);
     let inventory = build_inventory(Vec::new(), ProjectScope::Selected, locations, None);
-    let review =
-        skills
-            .builder
-            .finish_with_package_listings(&inventory, skills.files, skills.listings);
+    let review = skills
+        .builder
+        .finish_with_package_listings(&inventory, skills.files, listings);
+    let summary = ProjectSummary::new(&inventory, &review, &configurations);
     Ok(ProjectReport {
         inventory,
         review,
         configurations,
+        summary,
     })
 }
 
@@ -187,6 +257,10 @@ impl SkillCheck {
                 budget,
                 |parent, folder, location, budget| self.candidate(parent, folder, location, budget),
             );
+            if !location.skills.is_empty() {
+                self.listing_parents
+                    .insert(location.source.clone(), directory);
+            }
         }
         location
     }
@@ -218,14 +292,16 @@ impl SkillCheck {
             UNCHECKED_RESOURCES,
         );
         drop(bytes);
-        match directory.identity() {
+        let identity = directory.identity();
+        match identity {
             Ok(identity) => {
                 self.selected.insert(identity);
             }
             Err(issue) => record_notice(location, folder.into(), issue),
         }
         if readable {
-            self.inspect_package(skill.id(), &directory, budget);
+            self.inspect_scripts(skill.id(), &directory, budget);
+            self.pending_listings.insert(skill.id().clone(), identity);
         } else {
             self.files
                 .insert(skill.id().clone(), PackageFiles::ManifestUnavailable);
@@ -233,20 +309,48 @@ impl SkillCheck {
         location.skills.push(skill);
     }
 
-    fn inspect_package(&mut self, id: &SkillId, directory: &Directory, budget: &mut ReadBudget) {
+    fn inspect_scripts(&mut self, id: &SkillId, directory: &Directory, budget: &mut ReadBudget) {
         let files = match budget.charge_entries(1) {
             Ok(()) => self.scanner.inspect(directory, budget),
             Err(issue) => PackageFiles::Skipped(issue),
         };
-        // Nested locations cannot contain another registered project Skill
-        // inside them. Only the selected root can overlap another selection.
-        let listing = if id.source == SourceId::SELECTED_PACKAGE {
-            outside::collect_excluding(directory, budget, &self.selected)
-        } else {
-            outside::collect(directory, budget)
-        };
         self.files.insert(id.clone(), files);
-        self.listings.insert(id.clone(), listing);
+    }
+
+    fn list_packages(
+        &self,
+        root: &Directory,
+        root_manifest_read: bool,
+        budget: &mut ReadBudget,
+    ) -> BTreeMap<SkillId, OutsideCode> {
+        let mut listings = BTreeMap::new();
+        for (id, identity) in &self.pending_listings {
+            let reopened = (*identity).and_then(|identity| {
+                let parent = self
+                    .listing_parents
+                    .get(&id.source)
+                    .ok_or(InputIssue::Unavailable)?;
+                let path = id.directory().ok_or(InputIssue::UnsafeEntry)?;
+                budget.charge_entries(path.split('/').count())?;
+                open_verified_package(parent, path, identity)
+            });
+            let listing = match reopened {
+                Ok(directory) => outside::collect(&directory, budget),
+                Err(issue) => {
+                    let mut listing = OutsideCode::default();
+                    listing.interrupt(issue);
+                    listing
+                }
+            };
+            listings.insert(id.clone(), listing);
+        }
+        if root_manifest_read {
+            // The root may contain another selected package. Exclude its
+            // identity rather than relying on the spelling of the path.
+            let listing = outside::collect_excluding(root, budget, &self.selected);
+            listings.insert(SkillId::selected_package(), listing);
+        }
+        listings
     }
 }
 
@@ -281,10 +385,54 @@ fn read_configuration(
             None => root.read(OsStr::new(path), budget),
         })
         .map_err(McpIssue::Input)
-        .and_then(|bytes| scan(Source::new(format, path, &bytes)).map_err(|_| McpIssue::Invalid));
+        .and_then(|bytes| McpDeclarations::from_bytes(path, format, &bytes));
     McpInput {
         path,
         format,
         result,
+    }
+}
+
+impl McpDeclarations {
+    fn from_bytes(path: &str, format: Format, bytes: &[u8]) -> Result<Self, McpIssue> {
+        let snapshot = scan(Source::new(format, path, bytes))
+            .map_err(|_| McpIssue::Invalid)?
+            .into_after();
+        Ok(Self {
+            servers: snapshot
+                .servers
+                .into_iter()
+                .map(|(name, server)| (name, server.transport))
+                .collect(),
+            warnings: snapshot.warnings,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_mcp_projection_keeps_warnings_and_drops_tool_names() {
+        let input = br#"
+[mcp_servers.synthetic]
+command = "SYNTHETIC_LAUNCHER"
+enabled_tools = ["SYNTHETIC_LISTED"]
+disabled_tools = ["SYNTHETIC_EXCLUDED"]
+[mcp_servers.incomplete]
+"#;
+        let declarations =
+            McpDeclarations::from_bytes(".codex/config.toml", Format::CodexToml, input).unwrap();
+        assert_eq!(
+            declarations.servers[1],
+            ("synthetic".into(), Transport::Stdio)
+        );
+        assert!(
+            declarations
+                .warnings
+                .contains(&Warning::MissingTransport("incomplete".into()))
+        );
+        assert!(!format!("{declarations:?}").contains("SYNTHETIC_"));
     }
 }

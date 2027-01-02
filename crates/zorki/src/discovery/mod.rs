@@ -19,3 +19,13 @@ pub(crate) use {
     agents::codex::ROOT as CODEX_HOME_ROOT, collector::baseline::environment,
     plan::baseline::BaselinePlan, registry::baseline::SkillLocationLabels,
 };
+
+pub(crate) fn metadata_warning_count(inventory: &zorki_core::inventory::Inventory) -> usize {
+    inventory
+        .inputs()
+        .groups()
+        .iter()
+        .flat_map(|group| &group.skills)
+        .map(|skill| skill.metadata().len())
+        .sum()
+}

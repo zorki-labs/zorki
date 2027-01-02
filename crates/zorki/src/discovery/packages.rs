@@ -73,6 +73,14 @@ fn reopen(
     let path = skill.directory().ok_or(InputIssue::UnsafeEntry)?;
     // Reserve the walk through the recorded relative path and the scripts lookup.
     budget.charge_entries(path.split('/').count() + 1)?;
+    open_verified_package(parent, path, identity)
+}
+
+pub(super) fn open_verified_package(
+    parent: &Directory,
+    path: &str,
+    identity: Identity,
+) -> Result<Directory, InputIssue> {
     let child = open_relative(parent, path)?;
     if child.identity()? != identity {
         return Err(InputIssue::UnsafeEntry);
@@ -191,12 +199,16 @@ mod tests {
         let short_budget = reopen(&parent, &id, recorded, &mut ReadBudget::new(3, 0));
         let exact_budget = reopen(&parent, &id, recorded, &mut ReadBudget::new(4, 0));
         fs::rename(root.join("bundle"), root.join("original")).unwrap();
+        fs::create_dir_all(root.join("bundle/installed/review")).unwrap();
+        let replaced = open_verified_package(&parent, "bundle/installed/review", recorded);
+        fs::remove_dir_all(root.join("bundle")).unwrap();
         symlink("original", root.join("bundle")).unwrap();
         let linked = reopen(&parent, &id, recorded, &mut ReadBudget::new(4, 0));
         fs::remove_dir_all(&root).unwrap();
 
         assert!(matches!(short_budget, Err(InputIssue::EntryLimit)));
         assert!(exact_budget.unwrap().identity().unwrap() == recorded);
+        assert!(matches!(replaced, Err(InputIssue::UnsafeEntry)));
         assert!(matches!(linked, Err(InputIssue::Link)));
     }
 }

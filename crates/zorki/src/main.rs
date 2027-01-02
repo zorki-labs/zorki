@@ -212,8 +212,7 @@ fn check_project(console: Console, directory: &Path, verbose: bool) -> ExitCode 
         let inspected = result
             .as_ref()
             .ok()
-            .and_then(|report| report.review.packages())
-            .map(|packages| packages.summary().inspected);
+            .map(|report| report.summary.scripts_inspected);
         (result, inspected)
     });
     let report = match result {
@@ -223,14 +222,12 @@ fn check_project(console: Console, directory: &Path, verbose: bool) -> ExitCode 
             return ExitCode::FAILURE;
         }
     };
-    let mcp = report.mcp_counts();
-    let coverage = report.coverage(&mcp);
-    let status = match coverage {
+    let status = match report.summary.coverage {
         Coverage::Complete | Coverage::Limited => ExitCode::SUCCESS,
         Coverage::Partial => ExitCode::FAILURE,
     };
     print_text(console, status, Some(elapsed), |out| {
-        plain::render_project(out, &report, &mcp, coverage, verbose)
+        plain::render_project(out, &report, verbose)
     })
 }
 

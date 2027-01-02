@@ -216,7 +216,7 @@ impl Skill {
 
     pub(crate) fn take_selected_metadata(&mut self) -> Vec<MetadataIssue> {
         let mut metadata = std::mem::take(&mut self.metadata);
-        // The selected package uses a fixed fallback directory name.
+        // finish_selected also accepts observations with a discovery identity.
         metadata.retain(|issue| *issue != MetadataIssue::NameMismatch);
         metadata
     }
@@ -454,7 +454,9 @@ pub(crate) fn inspect_manifest(
     input: Result<&metadata::Manifest<'_>, InputIssue>,
     resources: Resources,
 ) -> Skill {
-    let (name, description, metadata) = metadata::read(&folder, input);
+    // The fallback label of an explicitly selected package is not its folder.
+    let compare_folder_name = id.source != SourceId::SELECTED_PACKAGE;
+    let (name, description, metadata) = metadata::read(&folder, compare_folder_name, input);
     let origin = match id.source.scope {
         Scope::User => Origin::User,
         Scope::Project => Origin::Unknown,

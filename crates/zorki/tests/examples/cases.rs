@@ -164,7 +164,8 @@ fn project_demo_shows_code_evidence_and_project_mcp_separately() {
     for expected in [
         "Scope: selected directory only",
         "Coverage: Complete",
-        "0 security findings · 1 code capability to review",
+        "0 security findings · 1 capability observation",
+        "0 in SKILL.md · 1 in code",
         "review[CAP-001]",
         "scripts/format.py:2",
         "1 MCP declaration · 1 configuration file read",

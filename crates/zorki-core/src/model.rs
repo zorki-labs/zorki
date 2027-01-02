@@ -70,7 +70,8 @@ impl Report {
         self.before.as_ref()
     }
 
-    pub(crate) fn into_after(self) -> Snapshot {
+    /// Consume the report and return its current snapshot.
+    pub fn into_after(self) -> Snapshot {
         self.after
     }
 

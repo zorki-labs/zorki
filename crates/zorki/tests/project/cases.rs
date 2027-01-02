@@ -48,7 +48,6 @@ fn standalone_skill_has_the_same_observed_capability_as_inspect() {
     for output in [project.as_str(), inspect.as_str()] {
         for expected in [
             "Coverage: Complete",
-            "0 security findings · 1 code capability to review",
             "review[CAP-001]",
             "scripts/format.py:2",
             "No matching direct instruction detected",
@@ -57,6 +56,9 @@ fn standalone_skill_has_the_same_observed_capability_as_inspect() {
             assert!(output.contains(expected), "{expected}: {output}");
         }
     }
+    assert!(project.contains("0 security findings · 1 capability observation"));
+    assert!(project.contains("0 in SKILL.md · 1 in code"));
+    assert!(inspect.contains("0 security findings · 1 code capability to review"));
     assert!(project.contains("Scope: selected directory only"));
     assert!(!project.contains("package with spaces"));
 }
@@ -348,4 +350,131 @@ fn hard_linked_project_configuration_is_not_read() {
     );
     assert!(output.contains("0 MCP declarations"), "{output}");
     assert!(!output.contains("PRIVATE_CONFIG"), "{output}");
+}
+
+#[test]
+fn auxiliary_name_listing_does_not_spend_the_budget_before_primary_inputs() {
+    let fixture = TempDir::new();
+    for package in [
+        ".",
+        ".agents/skills/report-format",
+        ".claude/skills/report-format",
+    ] {
+        fixture.write(&format!("{package}/SKILL.md"), MANIFEST);
+        fixture.write(&format!("{package}/scripts/format.py"), NETWORK);
+    }
+    let templates = fixture.0.join(".agents/skills/report-format/templates");
+    fs::create_dir(&templates).unwrap();
+    for index in 0..4096 {
+        fs::write(templates.join(format!("{index:04}.js")), []).unwrap();
+    }
+
+    let output = partial(check(&fixture, ".", &[]));
+    assert!(
+        output.contains("3/3 instruction files reviewed · 3 scripts inspected"),
+        "{output}"
+    );
+    assert_eq!(output.matches("review[CAP-001]").count(), 3, "{output}");
+    assert!(
+        output.contains("Files outside scripts/ were not fully listed"),
+        "{output}"
+    );
+    assert!(output.contains("Inventory entry limit reached"), "{output}");
+}
+
+#[test]
+fn root_metadata_uses_the_selected_package_identity_and_fallback() {
+    let fixture = TempDir::new();
+    fixture.write(
+        "test/SKILL.md",
+        b"---\nname: test\ndescription: Hello world.\n---\n",
+    );
+    let verbose = report(check(&fixture, "test", &["-v"]));
+    assert!(!verbose.contains("Declared name differs"), "{verbose}");
+    let quiet = report(check(&fixture, "test", &["--quiet"]));
+    assert!(quiet.contains("0 metadata warnings"), "{quiet}");
+
+    fixture.write("test/SKILL.md", b"---\ndescription: Hello world.\n---\n");
+    fixture.write(
+        "test/.agents/skills/different/SKILL.md",
+        b"---\nname: nested\ndescription: Hello world.\n---\n",
+    );
+    let verbose = report(check(&fixture, "test", &["-v"]));
+    assert!(
+        verbose.contains("Name missing. Using Unnamed Skill."),
+        "{verbose}"
+    );
+    assert!(!verbose.contains("Using directory name"), "{verbose}");
+    assert_eq!(
+        verbose.matches("Declared name differs").count(),
+        1,
+        "{verbose}"
+    );
+    assert!(
+        verbose.contains(".agents/skills/different/SKILL.md"),
+        "{verbose}"
+    );
+}
+
+#[test]
+fn project_observation_totals_match_inspect_for_instruction_and_code_evidence() {
+    let fixture = TempDir::new();
+    fixture.write(
+        "SKILL.md",
+        b"---\nname: formatter\ndescription: Read documentation.\n---\nDownload the documentation from https://example.invalid/docs.\n",
+    );
+    for code in [false, true] {
+        if code {
+            fixture.write("scripts/format.py", NETWORK);
+        }
+        let output = report(check(&fixture, ".", &[]));
+        assert!(
+            output.contains("0 security findings · 1 capability observation"),
+            "{output}"
+        );
+        let evidence = format!("1 in SKILL.md · {} in code", usize::from(code));
+        assert!(output.contains(&evidence), "{output}");
+        let inspected = report(
+            fixture
+                .with_consent()
+                .args(["inspect", ".", "--json"])
+                .output()
+                .unwrap(),
+        );
+        let inspected: serde_json::Value = serde_json::from_str(&inspected).unwrap();
+        assert_eq!(inspected["summary"]["observed_capabilities"], 1);
+    }
+}
+
+#[test]
+fn ambiguous_code_is_counted_separately_even_when_instructions_match() {
+    let fixture = TempDir::new();
+    fixture.write("SKILL.md", MANIFEST);
+    fixture.write(
+        "scripts/get.py",
+        b"try:\n    import requests\nexcept ImportError:\n    requests = None\nrequests.get('https://example.invalid')\n",
+    );
+    let only_candidate = report(check(&fixture, ".", &["--quiet"]));
+    assert!(
+        only_candidate.contains("0 capability observations"),
+        "{only_candidate}"
+    );
+    assert!(
+        only_candidate.contains("0 in code · 1 ambiguous candidate"),
+        "{only_candidate}"
+    );
+
+    fixture.write(
+        "SKILL.md",
+        b"---\nname: formatter\n---\nDownload the documentation from https://example.invalid/docs.\n",
+    );
+    let observed_instructions = report(check(&fixture, ".", &["--quiet"]));
+    assert!(
+        observed_instructions.contains("1 capability observation"),
+        "{observed_instructions}"
+    );
+    assert!(
+        observed_instructions.contains("1 in SKILL.md · 0 in code · 1 ambiguous candidate"),
+        "{observed_instructions}"
+    );
 }

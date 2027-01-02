@@ -18,7 +18,12 @@ always starts at that directory.
 | MCP declarations | `.codex/config.toml`, `.cursor/mcp.json` and `.mcp.json`. The report shows the declared transport and source. |
 
 Read coverage first, then review the SKL findings and CAP observations
-independently. Source paths are relative to the selected directory.
+independently. Each observed capability counts once per Skill. The evidence
+breakdown shows which observations have instruction or example evidence and
+which have code evidence. A category can appear in both. Ambiguous code
+candidates are counted separately.
+
+Source paths are relative to the selected directory.
 A root Skill and a nested project Skill are counted separately. Same-name
 findings show which instruction bodies differ. An MCP-only project has a
 valid report. When all fixed locations are absent, the report says

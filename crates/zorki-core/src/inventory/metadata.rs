@@ -92,6 +92,7 @@ fn parse(input: Result<&Manifest<'_>, InputIssue>) -> Result<Frontmatter, Metada
 
 pub(super) fn read(
     folder: &str,
+    compare_folder_name: bool,
     input: Result<&Manifest<'_>, InputIssue>,
 ) -> (String, Option<String>, Vec<MetadataIssue>) {
     let frontmatter = match parse(input) {
@@ -102,7 +103,7 @@ pub(super) fn read(
     let declared_name = frontmatter.name.as_ref().and_then(Value::as_str);
     let name = match declared_name.and_then(normalized_name) {
         Some(name) => {
-            if !folder.nfkc().eq(name.chars()) {
+            if compare_folder_name && !folder.nfkc().eq(name.chars()) {
                 issues.push(MetadataIssue::NameMismatch);
             }
             name

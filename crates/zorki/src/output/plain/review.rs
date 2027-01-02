@@ -1,3 +1,4 @@
+use crate::discovery::metadata_warning_count;
 use crate::output::plain::Text;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -257,16 +258,6 @@ pub(super) fn render_findings(
     Ok(())
 }
 
-pub(super) fn metadata_warning_count(inventory: &Inventory) -> usize {
-    inventory
-        .inputs()
-        .groups()
-        .iter()
-        .flat_map(|group| &group.skills)
-        .map(|skill| skill.metadata().len())
-        .sum()
-}
-
 pub(super) fn render_metadata_warnings(
     out: &mut Text<'_>,
     inventory: &Inventory,
@@ -275,24 +266,32 @@ pub(super) fn render_metadata_warnings(
     for source in inventory.inputs().groups() {
         for skill in &source.skills {
             for issue in skill.metadata() {
-                let warning = match issue {
-                    MetadataIssue::MissingFrontmatter => {
-                        "YAML frontmatter missing. Using directory name."
-                    }
+                let reason = match issue {
+                    MetadataIssue::MissingFrontmatter => "YAML frontmatter missing.",
                     MetadataIssue::InvalidFrontmatter => {
-                        "YAML frontmatter invalid or outside parser limits. Using directory name."
+                        "YAML frontmatter invalid or outside parser limits."
                     }
-                    MetadataIssue::MissingName if verbose => "Name missing. Using directory name.",
-                    MetadataIssue::InvalidName if verbose => "Name invalid. Using directory name.",
+                    MetadataIssue::MissingName if verbose => "Name missing.",
+                    MetadataIssue::InvalidName if verbose => "Name invalid.",
                     MetadataIssue::NameMismatch if verbose => {
                         "Declared name differs from directory name."
                     }
                     _ => continue,
                 };
+                let fallback = if *issue == MetadataIssue::NameMismatch {
+                    String::new()
+                } else if skill.id().source == SourceId::SELECTED_PACKAGE {
+                    format!(" Using {}.", safe_text(skill.name()))
+                } else {
+                    " Using directory name.".into()
+                };
                 wrapped(
                     out,
                     "  ",
-                    &format!("Warning: {} · {warning}", skill_path(inventory, skill.id())),
+                    &format!(
+                        "Warning: {} · {reason}{fallback}",
+                        skill_path(inventory, skill.id())
+                    ),
                 )?;
             }
         }
