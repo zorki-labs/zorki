@@ -12,7 +12,8 @@ from archive import TARGETS, checksum, package_name, read_regular
 STABLE_VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 MANIFEST = "SHA256SUMS"
-PROVENANCE = "zorki-build-provenance.sigstore.json"
+PROVENANCE = "zorki-build-provenance.sigstore.jsonl"
+LEGACY_PROVENANCE = "zorki-build-provenance.sigstore.json"
 BINARY_TARGETS = tuple(sorted(target for (system, _), target in TARGETS.items() if system == "Linux"))
 
 
@@ -53,9 +54,11 @@ def require_digest(name, actual, reviewed):
 def verified_assets(directory, version, *, with_provenance=False):
     payloads = payload_paths(directory, version)
     manifest = directory / MANIFEST
-    provenance = directory / PROVENANCE
+    entries = set() if directory.is_symlink() else set(directory.iterdir())
+    legacy = directory / LEGACY_PROVENANCE
+    provenance = legacy if legacy in entries else directory / PROVENANCE
     assets = (*payloads, manifest, provenance) if with_provenance else (*payloads, manifest)
-    if directory.is_symlink() or set(directory.iterdir()) != set(assets):
+    if entries != set(assets):
         expected = "release payloads and checksum manifest"
         if with_provenance:
             expected += " and provenance bundle"

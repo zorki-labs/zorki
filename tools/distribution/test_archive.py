@@ -128,34 +128,43 @@ class ArchiveTests(unittest.TestCase):
         self.assertFalse(self.destination.exists())
 
     @unittest.skipUnless(HOST, "A supported pilot platform is required.")
-    def test_recipient_instructions_check_the_archive_they_list(self):
+    def test_recipient_instructions_extract_only_the_verified_archive(self):
         guide = (pilot.ROOT / "docs/installation.md").read_text(encoding="utf-8")
-        section = guide.split("## Verify a pilot archive\n", 1)[1]
-        block = section.split("```sh\n", 1)[1].split("```", 1)[0]
-        package = pilot.package_name("0.1.0", HOST)
-        script = f"package={package}\n" + block.split("\n", 1)[1]
-
-        selected = self.root / f"{package}.tar.gz"
-        alternate = self.root / "zorki-0.1.1-linux-arm64.tar.gz"
+        section = guide.partition("### Verify and extract the archive\n")[2]
+        self.assertIn("```sh\n", section, "The archive installation section needs a shell example.")
+        script = section.split("```sh\n", 1)[1].split("```", 1)[0]
+        steps, demo_command = script.rstrip().rsplit("\n", 1)
+        self.assertEqual(demo_command.strip(), "./zorki demo")
+        # Keep the shell's conditional chain without executing the extracted file.
+        extract_script = f"{steps}\n  :\n"
+        filename = script.splitlines()[0].removeprefix("archive=")
+        identity = pilot.ARCHIVE_NAME.fullmatch(filename)
+        self.assertIsNotNone(identity)
+        selected = self.root / filename
+        other_platform = "linux-amd64" if identity["platform"] == "linux-arm64" else "linux-arm64"
+        alternate = self.root / f"zorki-{identity['version']}-{other_platform}.tar.gz"
         write_fixture_archive(selected)
         write_fixture_archive(alternate)
-        sidecar = selected.with_name(selected.name + ".sha256")
-        expected = sidecar.read_bytes()
+        expected = selected.with_name(selected.name + ".sha256").read_bytes()
         mismatched = alternate.with_name(alternate.name + ".sha256").read_bytes()
-        for record, accepted in (
-            (expected, True),
-            (expected.replace(b"  ", b" *", 1), True),
-            (mismatched, False),
-            (expected + mismatched, False),
-            (mismatched.replace(alternate.name.encode(), selected.name.encode()), False),
+        for scenario, record, accepted in (
+            ("matching checksum", expected, True),
+            ("binary marker", expected.replace(b"  ", b" *", 1), True),
+            ("swapped checksum", mismatched, False),
+            ("multiple entries", expected + mismatched, False),
+            ("wrong digest", mismatched.replace(alternate.name.encode(), selected.name.encode()), False),
         ):
-            with self.subTest(record=record):
-                sidecar.write_bytes(record)
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory(dir=self.root) as work:
+                download = Path(work)
+                shutil.copyfile(selected, download / selected.name)
+                shutil.copyfile(alternate, download / alternate.name)
+                (download / (selected.name + ".sha256")).write_bytes(record)
                 result = subprocess.run(
-                    ["/bin/sh", "-c", script], cwd=self.root, capture_output=True,
+                    ["/bin/sh", "-c", extract_script], cwd=download, capture_output=True,
                 )
                 self.assertEqual(result.returncode == 0, accepted, result)
-                self.assertEqual(f"{package}/README.md".encode() in result.stdout, accepted)
+                self.assertEqual((download / identity["package"] / "zorki").is_file(), accepted)
+                self.assertFalse((download / alternate.name.removesuffix(".tar.gz")).exists())
 
     def test_only_the_expected_ordinary_members_can_be_extracted(self):
         for invalid in (

@@ -19,7 +19,7 @@ from archive import ROOT
 from assets import MANIFEST, PROVENANCE, checksum_manifest, payload_paths, source_name
 from draft import create_draft
 from github import MAIN_REF, REPOSITORY, release_writer
-from provenance import PREDICATE_TYPE, build_predicate
+from provenance import SLSA_PREDICATE_TYPE, SOURCE_PREDICATE_TYPE, source_predicate
 
 
 VERSION = "0.1.0"
@@ -40,7 +40,7 @@ class DraftTests(unittest.TestCase):
         manifest = self.assets / MANIFEST
         manifest.write_bytes(checksum_manifest(self.payloads))
         self.bundle = root / PROVENANCE
-        self.bundle.write_bytes(b"synthetic bundle")
+        self.bundle.write_bytes(b'{"bundle":"github-slsa"}\n{"bundle":"zorki-source"}\n')
         self.options = {
             "version": VERSION, "repository": REPOSITORY, "ref": MAIN_REF, "commit": COMMIT,
             "workflow_commit": WORKFLOW_COMMIT,
@@ -53,11 +53,21 @@ class DraftTests(unittest.TestCase):
              "digest": "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()}
             for path in (*self.payloads, manifest, self.bundle)
         ]
-        self.statement = {
-            "predicateType": PREDICATE_TYPE, "predicate": build_predicate(VERSION, COMMIT, WORKFLOW_COMMIT, 71, 2),
+        self.statements = {
+            SLSA_PREDICATE_TYPE: {
+                "predicateType": SLSA_PREDICATE_TYPE,
+                "predicate": {"buildDefinition": {"buildType": "https://actions.github.io/buildtypes/workflow/v1"}},
+            },
+            SOURCE_PREDICATE_TYPE: {
+                "predicateType": SOURCE_PREDICATE_TYPE,
+                "predicate": source_predicate(VERSION, COMMIT, WORKFLOW_COMMIT, 71, 2),
+            },
         }
-        self.certificate = {"runInvocationURI": f"https://github.com/{REPOSITORY}/actions/runs/71/attempts/2"}
-        self.run = mock.Mock(side_effect=lambda command: self.verification_result() if command[0] == "gh" else b"")
+        self.certificates = {
+            predicate_type: {"runInvocationURI": f"https://github.com/{REPOSITORY}/actions/runs/71/attempts/2"}
+            for predicate_type in self.statements
+        }
+        self.run = mock.Mock(side_effect=self.run_command)
         self.read = mock.Mock(side_effect=[[[]], [[self.draft]], [self.uploaded]])
         self.write = mock.Mock(side_effect=[self.draft, *self.uploaded])
         self.review_ci = mock.Mock(side_effect=[(13, 2), (14, 1)])
@@ -65,9 +75,15 @@ class DraftTests(unittest.TestCase):
         self.verify_source = verifier.start()
         self.addCleanup(verifier.stop)
 
-    def verification_result(self):
+    def run_command(self, command):
+        if command[0] == "gh":
+            return self.verification_result(command[command.index("--predicate-type") + 1])
+        return b""
+
+    def verification_result(self, predicate_type):
         return json.dumps([{"verificationResult": {
-            "signature": {"certificate": self.certificate}, "statement": self.statement,
+            "signature": {"certificate": self.certificates[predicate_type]},
+            "statement": self.statements[predicate_type],
         }}]).encode()
 
     def create(self, **overrides):
@@ -77,14 +93,17 @@ class DraftTests(unittest.TestCase):
 
     def test_creates_one_draft_with_nine_verified_files(self):
         self.assertEqual(self.create(), 3)
-        verify, tag, tag_again = [call.args[0] for call in self.run.call_args_list]
-        self.assertEqual(verify[:3], ["gh", "attestation", "verify"])
-        self.assertIn(f"{REPOSITORY}/.github/workflows/release.yml", verify)
-        self.assertIn("--deny-self-hosted-runners", verify)
-        self.assertEqual(verify[verify.index("--source-digest") + 1], WORKFLOW_COMMIT)
-        self.assertEqual(verify[verify.index("--source-ref") + 1], MAIN_REF)
-        self.assertEqual(verify[verify.index("--format") + 1], "json")
-        source = Path(verify[3]).with_name(source_name(VERSION))
+        verify_slsa, verify_source, tag, tag_again = [call.args[0] for call in self.run.call_args_list]
+        for verify, predicate_type in ((verify_slsa, SLSA_PREDICATE_TYPE), (verify_source, SOURCE_PREDICATE_TYPE)):
+            self.assertEqual(verify[:3], ["gh", "attestation", "verify"])
+            self.assertIn(f"{REPOSITORY}/.github/workflows/release.yml", verify)
+            self.assertIn("--deny-self-hosted-runners", verify)
+            self.assertEqual(verify[verify.index("--source-digest") + 1], WORKFLOW_COMMIT)
+            self.assertEqual(verify[verify.index("--source-ref") + 1], MAIN_REF)
+            self.assertEqual(verify[verify.index("--format") + 1], "json")
+            self.assertEqual(verify[verify.index("--predicate-type") + 1], predicate_type)
+        self.assertEqual(verify_slsa[3:6], verify_source[3:6])
+        source = Path(verify_source[3]).with_name(source_name(VERSION))
         self.verify_source.assert_called_once_with(source, ROOT, VERSION, COMMIT)
         self.assertEqual(tag, tag_again)
         self.assertIn("--allow-missing", tag)
@@ -105,24 +124,19 @@ class DraftTests(unittest.TestCase):
         self.verify_source.side_effect = ValueError("Source archive root or source commit does not match the candidate.")
         with self.assertRaisesRegex(ValueError, "source commit does not match"):
             self.create()
-        self.run.assert_called_once()
+        self.assertEqual(self.run.call_count, 2)
         self.read.assert_not_called()
         self.write.assert_not_called()
 
-    def test_rejects_provenance_without_the_approved_source_and_workflow_dependencies(self):
-        definition = self.statement["predicate"]["buildDefinition"]
-        source, workflow = definition["resolvedDependencies"]
-        for dependencies in (
-            [workflow],
-            [{**source, "digest": {"gitCommit": "3" * 40}}, workflow],
-            [source, {**workflow, "digest": {"gitCommit": COMMIT}}],
+    def test_rejects_provenance_without_the_approved_source_and_workflow_commits(self):
+        predicate = self.statements[SOURCE_PREDICATE_TYPE]["predicate"]
+        for field, value in (
+            ("sourceCommit", WORKFLOW_COMMIT), ("workflowCommit", COMMIT), ("version", "0.1.1"),
         ):
-            with self.subTest(dependencies=dependencies):
-                definition["resolvedDependencies"] = dependencies
+            with self.subTest(field=field), mock.patch.dict(predicate, {field: value}):
                 with self.assertRaisesRegex(ValueError, "Verified provenance"):
                     self.create()
-        definition["resolvedDependencies"] = [source, workflow]
-        definition["externalParameters"]["candidate_sha"] = WORKFLOW_COMMIT
+        del predicate["sourceCommit"]
         with self.assertRaisesRegex(ValueError, "Verified provenance"):
             self.create()
         self.verify_source.assert_not_called()
@@ -130,13 +144,12 @@ class DraftTests(unittest.TestCase):
         self.write.assert_not_called()
 
     def test_requires_the_certificate_to_match_the_release_run_and_attempt(self):
-        for certificate in (
-            {"runInvocationURI": f"https://github.com/{REPOSITORY}/actions/runs/72/attempts/2"},
-            {"runInvocationURI": f"https://github.com/{REPOSITORY}/actions/runs/71/attempts/1"},
-            {},
+        for predicate_type, certificate in (
+            (SLSA_PREDICATE_TYPE, {"runInvocationURI": f"https://github.com/{REPOSITORY}/actions/runs/72/attempts/2"}),
+            (SOURCE_PREDICATE_TYPE, {"runInvocationURI": f"https://github.com/{REPOSITORY}/actions/runs/71/attempts/1"}),
+            (SOURCE_PREDICATE_TYPE, {}),
         ):
-            with self.subTest(certificate=certificate):
-                self.certificate = certificate
+            with self.subTest(certificate=certificate), mock.patch.dict(self.certificates, {predicate_type: certificate}):
                 with self.assertRaisesRegex(ValueError, "certificate run invocation"):
                     self.create()
         self.verify_source.assert_not_called()
@@ -144,12 +157,31 @@ class DraftTests(unittest.TestCase):
         self.write.assert_not_called()
 
     def test_requires_the_predicate_invocation_to_match_the_certificate(self):
-        self.statement["predicate"]["runDetails"]["metadata"]["invocationId"] = (
+        self.statements[SOURCE_PREDICATE_TYPE]["predicate"]["invocationId"] = (
             f"https://github.com/{REPOSITORY}/actions/runs/71/attempts/1"
         )
         with self.assertRaisesRegex(ValueError, "Verified provenance"):
             self.create()
         self.verify_source.assert_not_called()
+        self.write.assert_not_called()
+
+    def test_rejects_two_records_without_the_required_source_attestation(self):
+        self.bundle.write_bytes(b'{"bundle":"github-slsa"}\n{"bundle":"unrelated"}\n')
+        self.run.side_effect = [self.verification_result(SLSA_PREDICATE_TYPE), b"[]"]
+        with self.assertRaisesRegex(ValueError, "certificate run invocation"):
+            self.create()
+        self.verify_source.assert_not_called()
+        self.write.assert_not_called()
+
+    def test_rejects_a_bundle_without_exactly_two_json_object_records(self):
+        first, second = self.bundle.read_bytes().splitlines()
+        third = b'{"bundle":"unrelated"}'
+        for records in ((first,), (first, second, third), (first, second + b" " + third), (first, b"[]")):
+            with self.subTest(records=records):
+                self.bundle.write_bytes(b"\n".join(records) + b"\n")
+                with self.assertRaisesRegex(ValueError, "exactly two JSON object records"):
+                    self.create()
+        self.run.assert_not_called()
         self.write.assert_not_called()
 
     def test_rejects_unreviewed_or_unexpected_files_before_writing(self):
@@ -172,10 +204,11 @@ class DraftTests(unittest.TestCase):
             self.create()
         self.bundle.write_bytes(contents)
         api_error = subprocess.CalledProcessError(1, ["gh", "api"])
+        verified = [self.verification_result(predicate_type) for predicate_type in self.statements]
         for lookup, commands in (
             (mock.Mock(), [subprocess.CalledProcessError(1, ["gh", "attestation"])]),
-            (mock.Mock(side_effect=api_error), [self.verification_result()]),
-            (mock.Mock(return_value=[[]]), [self.verification_result(), subprocess.CalledProcessError(1, ["sh"])]),
+            (mock.Mock(side_effect=api_error), verified),
+            (mock.Mock(return_value=[[]]), [*verified, subprocess.CalledProcessError(1, ["sh"])]),
         ):
             with self.subTest(commands=commands):
                 self.read = lookup

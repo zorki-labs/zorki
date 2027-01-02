@@ -6,15 +6,15 @@ import json
 from pathlib import Path
 import subprocess
 
+from archive import read_regular
 from assets import STABLE_VERSION
 from github import FULL_SHA, MAIN_REF, REPOSITORY
 
 
-PREDICATE_TYPE = "https://slsa.dev/provenance/v1"
+SLSA_PREDICATE_TYPE = "https://slsa.dev/provenance/v1"
 REPOSITORY_URL = f"https://github.com/{REPOSITORY}"
 WORKFLOW_PATH = ".github/workflows/release.yml"
-BUILD_TYPE = f"{REPOSITORY_URL}/blob/main/CONTRIBUTING.md#prepare-a-binary-release"
-BUILDER_ID = f"{REPOSITORY_URL}/{WORKFLOW_PATH}@{MAIN_REF}"
+SOURCE_PREDICATE_TYPE = f"{REPOSITORY_URL}/attestations/release-source/v1"
 
 
 def invocation_uri(run_id, attempt):
@@ -23,41 +23,23 @@ def invocation_uri(run_id, attempt):
     return f"{REPOSITORY_URL}/actions/runs/{run_id}/attempts/{attempt}"
 
 
-def build_definition(version, commit, workflow_commit):
+def source_predicate(version, commit, workflow_commit, run_id, attempt):
     if not STABLE_VERSION.fullmatch(version) or not all(FULL_SHA.fullmatch(sha) for sha in (commit, workflow_commit)):
         raise ValueError("Release provenance requires a stable version and full source and workflow SHAs.")
     return {
-        "buildType": BUILD_TYPE,
-        "externalParameters": {
-            "version": version,
-            "candidate_sha": commit,
-            "workflow": {"repository": REPOSITORY_URL, "path": WORKFLOW_PATH, "ref": MAIN_REF},
-        },
-        "resolvedDependencies": [
-            {"uri": f"git+{REPOSITORY_URL}@{commit}", "digest": {"gitCommit": commit}},
-            {"uri": f"git+{REPOSITORY_URL}@{MAIN_REF}", "digest": {"gitCommit": workflow_commit}},
-        ],
+        "version": version,
+        "sourceCommit": commit,
+        "workflowCommit": workflow_commit,
+        "invocationId": invocation_uri(run_id, attempt),
     }
 
 
-def build_predicate(version, commit, workflow_commit, run_id, attempt):
-    return {
-        "buildDefinition": build_definition(version, commit, workflow_commit),
-        "runDetails": {
-            "builder": {"id": BUILDER_ID},
-            "metadata": {"invocationId": invocation_uri(run_id, attempt)},
-        },
-    }
-
-
-def verify_provenance(subject, bundle, version, commit, workflow_commit, *, run_id, attempt, run=subprocess.check_output):
-    expected = build_definition(version, commit, workflow_commit)
-    expected_invocation = invocation_uri(run_id, attempt)
+def verified_predicate(subject, bundle, workflow_commit, predicate_type, expected_invocation, *, run):
     result = run([
         "gh", "attestation", "verify", str(subject), "--bundle", str(bundle),
         "--repo", REPOSITORY, "--signer-workflow", f"{REPOSITORY}/{WORKFLOW_PATH}",
         "--source-ref", MAIN_REF, "--source-digest", workflow_commit, "--deny-self-hosted-runners",
-        "--predicate-type", PREDICATE_TYPE, "--format", "json",
+        "--predicate-type", predicate_type, "--format", "json",
     ])
     try:
         verified, = json.loads(result)
@@ -70,23 +52,28 @@ def verify_provenance(subject, bundle, version, commit, workflow_commit, *, run_
 
     try:
         statement = verification["statement"]
-        predicate = statement["predicate"]
-        definition = predicate["buildDefinition"]
-        dependencies = definition["resolvedDependencies"]
-        if (
-            statement["predicateType"] == PREDICATE_TYPE
-            and predicate["runDetails"]["builder"]["id"] == BUILDER_ID
-            and predicate["runDetails"]["metadata"]["invocationId"] == certified_invocation
-            and definition["buildType"] == expected["buildType"]
-            and definition["externalParameters"] == expected["externalParameters"]
-            and isinstance(dependencies, list)
-            and len(dependencies) == len(expected["resolvedDependencies"])
-            and all(dependency in dependencies for dependency in expected["resolvedDependencies"])
-        ):
-            return
-    except (ValueError, KeyError, TypeError):
-        pass
-    raise ValueError("Verified provenance must identify the approved release version, Git commits, and workflow invocation.")
+        if statement["predicateType"] == predicate_type:
+            return statement["predicate"]
+    except (KeyError, TypeError) as error:
+        raise ValueError("Verified provenance has no attestation statement.") from error
+    raise ValueError("Verified provenance has an unexpected predicate type.")
+
+
+def verify_provenance(subject, bundle, version, commit, workflow_commit, *, run_id, attempt, run=subprocess.check_output):
+    records = read_regular(bundle).splitlines()
+    try:
+        valid_bundle = len(records) == 2 and all(isinstance(json.loads(record), dict) for record in records)
+    except (ValueError, RecursionError):
+        valid_bundle = False
+    if not valid_bundle:
+        raise ValueError("Expected exactly two JSON object records in the release attestation bundle.")
+
+    expected = source_predicate(version, commit, workflow_commit, run_id, attempt)
+    invocation = expected["invocationId"]
+    verified_predicate(subject, bundle, workflow_commit, SLSA_PREDICATE_TYPE, invocation, run=run)
+    source = verified_predicate(subject, bundle, workflow_commit, SOURCE_PREDICATE_TYPE, invocation, run=run)
+    if source != expected:
+        raise ValueError("Verified provenance must identify the approved release version, Git commits, and workflow invocation.")
 
 
 def main():
@@ -95,7 +82,7 @@ def main():
     parser.add_argument("--source-commit", required=True)
     parser.add_argument("--workflow-commit", required=True)
     commands = parser.add_subparsers(dest="command", required=True)
-    generate = commands.add_parser("generate", help="write the SLSA predicate as JSON")
+    generate = commands.add_parser("generate", help="write the release source predicate as JSON")
     verify = commands.add_parser("verify", help="verify the bundle, its Git inputs, and the signing attempt")
     for command in (generate, verify):
         command.add_argument("--run-id", required=True, type=int)
@@ -105,8 +92,8 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "generate":
-            print(json.dumps(build_predicate(args.version, args.source_commit, args.workflow_commit,
-                                             args.run_id, args.run_attempt)))
+            print(json.dumps(source_predicate(args.version, args.source_commit, args.workflow_commit,
+                                              args.run_id, args.run_attempt)))
         else:
             verify_provenance(args.subject, args.bundle, args.version, args.source_commit, args.workflow_commit,
                               run_id=args.run_id, attempt=args.run_attempt)

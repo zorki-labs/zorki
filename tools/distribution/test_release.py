@@ -12,7 +12,7 @@ from unittest import mock
 
 sys.dont_write_bytecode = True
 from archive import ROOT, checksum, package_name
-from assets import BINARY_TARGETS, MANIFEST, PROVENANCE, source_name, verified_assets
+from assets import BINARY_TARGETS, LEGACY_PROVENANCE, MANIFEST, PROVENANCE, source_name, verified_assets
 from linux_abi import LINUX_LOADERS
 from preflight import verify_checkout
 from release import assemble, formula
@@ -352,6 +352,14 @@ class ReleaseTests(unittest.TestCase):
             set(verified_assets(assets, "0.1.0", with_provenance=True)), set(assets.iterdir()),
         )
         self.assertEqual(len(tuple(assets.iterdir())), 9)
+
+        legacy = assets / LEGACY_PROVENANCE
+        bundle.rename(legacy)
+        self.assertIn(legacy, verified_assets(assets, "0.1.0", with_provenance=True))
+        bundle.touch()
+        with self.assertRaisesRegex(ValueError, "exactly the release payloads"):
+            verified_assets(assets, "0.1.0", with_provenance=True)
+        legacy.replace(bundle)
 
         for name in ("zorki-0.1.0-linux-arm64.tar.gz", "zorki-0.1.0-linux-arm64.cdx.json", source_name("0.1.0")):
             attachment = assets / name
