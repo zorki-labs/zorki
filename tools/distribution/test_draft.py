@@ -15,13 +15,16 @@ from urllib.response import addinfourl
 from email.message import Message
 
 sys.dont_write_bytecode = True
-from assets import MANIFEST, PROVENANCE, checksum_manifest, payload_paths
+from archive import ROOT
+from assets import MANIFEST, PROVENANCE, checksum_manifest, payload_paths, source_name
 from draft import create_draft
 from github import MAIN_REF, REPOSITORY, release_writer
+from provenance import PREDICATE_TYPE, build_predicate
 
 
 VERSION = "0.1.0"
 COMMIT = "1" * 40
+WORKFLOW_COMMIT = "2" * 40
 
 
 class DraftTests(unittest.TestCase):
@@ -40,8 +43,9 @@ class DraftTests(unittest.TestCase):
         self.bundle.write_bytes(b"synthetic bundle")
         self.options = {
             "version": VERSION, "repository": REPOSITORY, "ref": MAIN_REF, "commit": COMMIT,
+            "workflow_commit": WORKFLOW_COMMIT,
             "approved_commit": COMMIT, "manifest_digest": hashlib.sha256(manifest.read_bytes()).hexdigest(),
-            "release_run": 71, "release_attempt": 2, "ci_evidence": "71:2:13:2",
+            "release_run": 71, "release_attempt": 2, "ci_evidence": "71:2:13:2:14:1",
         }
         self.draft = {"id": 3, "tag_name": "v0.1.0", "draft": True, "target_commitish": COMMIT}
         self.uploaded = [
@@ -49,10 +53,22 @@ class DraftTests(unittest.TestCase):
              "digest": "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()}
             for path in (*self.payloads, manifest, self.bundle)
         ]
-        self.run = mock.Mock(return_value=b"")
+        self.statement = {
+            "predicateType": PREDICATE_TYPE, "predicate": build_predicate(VERSION, COMMIT, WORKFLOW_COMMIT, 71, 2),
+        }
+        self.certificate = {"runInvocationURI": f"https://github.com/{REPOSITORY}/actions/runs/71/attempts/2"}
+        self.run = mock.Mock(side_effect=lambda command: self.verification_result() if command[0] == "gh" else b"")
         self.read = mock.Mock(side_effect=[[[]], [[self.draft]], [self.uploaded]])
         self.write = mock.Mock(side_effect=[self.draft, *self.uploaded])
-        self.review_ci = mock.Mock(return_value=(13, 2))
+        self.review_ci = mock.Mock(side_effect=[(13, 2), (14, 1)])
+        verifier = mock.patch("draft.verify_source")
+        self.verify_source = verifier.start()
+        self.addCleanup(verifier.stop)
+
+    def verification_result(self):
+        return json.dumps([{"verificationResult": {
+            "signature": {"certificate": self.certificate}, "statement": self.statement,
+        }}]).encode()
 
     def create(self, **overrides):
         return create_draft(self.assets, self.bundle, run=self.run, read=self.read, write=self.write,
@@ -65,11 +81,17 @@ class DraftTests(unittest.TestCase):
         self.assertEqual(verify[:3], ["gh", "attestation", "verify"])
         self.assertIn(f"{REPOSITORY}/.github/workflows/release.yml", verify)
         self.assertIn("--deny-self-hosted-runners", verify)
-        self.assertEqual(verify[verify.index("--source-digest") + 1], COMMIT)
+        self.assertEqual(verify[verify.index("--source-digest") + 1], WORKFLOW_COMMIT)
         self.assertEqual(verify[verify.index("--source-ref") + 1], MAIN_REF)
+        self.assertEqual(verify[verify.index("--format") + 1], "json")
+        source = Path(verify[3]).with_name(source_name(VERSION))
+        self.verify_source.assert_called_once_with(source, ROOT, VERSION, COMMIT)
         self.assertEqual(tag, tag_again)
         self.assertIn("--allow-missing", tag)
-        self.review_ci.assert_called_once_with(COMMIT, read=self.read)
+        self.assertEqual(tag[4], COMMIT)
+        self.assertEqual(self.review_ci.call_args_list, [
+            mock.call(COMMIT, read=self.read), mock.call(WORKFLOW_COMMIT, read=self.read),
+        ])
         create, *uploads = [call.args for call in self.write.call_args_list]
         self.assertEqual(create[0], f"https://api.github.com/repos/{REPOSITORY}/releases")
         self.assertTrue(json.loads(create[1])["draft"])
@@ -78,6 +100,57 @@ class DraftTests(unittest.TestCase):
         for upload, expected in zip(uploads, self.uploaded):
             self.assertEqual(upload[0], f"https://uploads.github.com/repos/{REPOSITORY}/releases/3/assets?name={expected['name']}")
             self.assertEqual("sha256:" + hashlib.sha256(upload[1]).hexdigest(), expected["digest"])
+
+    def test_rejects_a_signed_archive_from_a_different_source_commit_before_writing(self):
+        self.verify_source.side_effect = ValueError("Source archive root or source commit does not match the candidate.")
+        with self.assertRaisesRegex(ValueError, "source commit does not match"):
+            self.create()
+        self.run.assert_called_once()
+        self.read.assert_not_called()
+        self.write.assert_not_called()
+
+    def test_rejects_provenance_without_the_approved_source_and_workflow_dependencies(self):
+        definition = self.statement["predicate"]["buildDefinition"]
+        source, workflow = definition["resolvedDependencies"]
+        for dependencies in (
+            [workflow],
+            [{**source, "digest": {"gitCommit": "3" * 40}}, workflow],
+            [source, {**workflow, "digest": {"gitCommit": COMMIT}}],
+        ):
+            with self.subTest(dependencies=dependencies):
+                definition["resolvedDependencies"] = dependencies
+                with self.assertRaisesRegex(ValueError, "Verified provenance"):
+                    self.create()
+        definition["resolvedDependencies"] = [source, workflow]
+        definition["externalParameters"]["candidate_sha"] = WORKFLOW_COMMIT
+        with self.assertRaisesRegex(ValueError, "Verified provenance"):
+            self.create()
+        self.verify_source.assert_not_called()
+        self.read.assert_not_called()
+        self.write.assert_not_called()
+
+    def test_requires_the_certificate_to_match_the_release_run_and_attempt(self):
+        for certificate in (
+            {"runInvocationURI": f"https://github.com/{REPOSITORY}/actions/runs/72/attempts/2"},
+            {"runInvocationURI": f"https://github.com/{REPOSITORY}/actions/runs/71/attempts/1"},
+            {},
+        ):
+            with self.subTest(certificate=certificate):
+                self.certificate = certificate
+                with self.assertRaisesRegex(ValueError, "certificate run invocation"):
+                    self.create()
+        self.verify_source.assert_not_called()
+        self.read.assert_not_called()
+        self.write.assert_not_called()
+
+    def test_requires_the_predicate_invocation_to_match_the_certificate(self):
+        self.statement["predicate"]["runDetails"]["metadata"]["invocationId"] = (
+            f"https://github.com/{REPOSITORY}/actions/runs/71/attempts/1"
+        )
+        with self.assertRaisesRegex(ValueError, "Verified provenance"):
+            self.create()
+        self.verify_source.assert_not_called()
+        self.write.assert_not_called()
 
     def test_rejects_unreviewed_or_unexpected_files_before_writing(self):
         for overrides in ({"approved_commit": "2" * 40}, {"manifest_digest": "0" * 64}):
@@ -101,8 +174,8 @@ class DraftTests(unittest.TestCase):
         api_error = subprocess.CalledProcessError(1, ["gh", "api"])
         for lookup, commands in (
             (mock.Mock(), [subprocess.CalledProcessError(1, ["gh", "attestation"])]),
-            (mock.Mock(side_effect=api_error), [b""]),
-            (mock.Mock(return_value=[[]]), [b"", subprocess.CalledProcessError(1, ["sh"])]),
+            (mock.Mock(side_effect=api_error), [self.verification_result()]),
+            (mock.Mock(return_value=[[]]), [self.verification_result(), subprocess.CalledProcessError(1, ["sh"])]),
         ):
             with self.subTest(commands=commands):
                 self.read = lookup
@@ -124,13 +197,18 @@ class DraftTests(unittest.TestCase):
         self.write.assert_not_called()
 
     def test_checks_current_ci_at_the_write_boundary(self):
-        for result in ((13, 3), ValueError("the latest CI attempt failed")):
-            with self.subTest(result=result):
+        for attempts, commits in (
+            ([(13, 3), (14, 1)], (COMMIT, WORKFLOW_COMMIT)),
+            ([(13, 2), (14, 2)], (COMMIT, WORKFLOW_COMMIT)),
+            ([(13, 2), ValueError("the latest workflow CI attempt failed")], (COMMIT, WORKFLOW_COMMIT)),
+            ([ValueError("the latest source CI attempt failed")], (COMMIT,)),
+        ):
+            with self.subTest(attempts=attempts):
                 self.read = mock.Mock(return_value=[[]])
-                self.review_ci = mock.Mock(side_effect=[result])
+                self.review_ci = mock.Mock(side_effect=attempts)
                 with self.assertRaises(ValueError):
                     self.create()
-                self.review_ci.assert_called_once_with(COMMIT, read=self.read)
+                self.assertEqual(self.review_ci.call_args_list, [mock.call(sha, read=self.read) for sha in commits])
                 self.write.assert_not_called()
 
     def test_reports_partial_or_changed_upload_without_a_second_write(self):
@@ -143,6 +221,8 @@ class DraftTests(unittest.TestCase):
                 self.run.reset_mock()
                 self.write = mock.Mock(side_effect=[self.draft, *self.uploaded])
                 self.read = mock.Mock(side_effect=[[[]], [[self.draft]], [uploaded]])
+                self.review_ci.reset_mock(side_effect=True)
+                self.review_ci.side_effect = [(13, 2), (14, 1)]
                 with self.assertRaisesRegex(ValueError, "Inspect GitHub before retrying"):
                     self.create()
                 self.assertEqual(self.write.call_count, 10)
@@ -152,6 +232,8 @@ class DraftTests(unittest.TestCase):
             with self.subTest(previous_writes=len(successful)):
                 self.write = mock.Mock(side_effect=[*successful, URLError("synthetic transport failure")])
                 self.read = mock.Mock(return_value=[[]])
+                self.review_ci.reset_mock(side_effect=True)
+                self.review_ci.side_effect = [(13, 2), (14, 1)]
                 with self.assertRaisesRegex(ValueError, "Inspect GitHub before retrying"):
                     self.create()
                 self.assertEqual(self.write.call_count, len(successful) + 1)

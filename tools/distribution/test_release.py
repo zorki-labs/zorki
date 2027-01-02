@@ -118,12 +118,22 @@ class ReleaseTests(unittest.TestCase):
         return assemble(self.incoming, self.output, "0.1.0", validator=self.validator,
                         repository=self.repository, commit=self.commit, reviewed=reviewed)
 
-    def test_preflight_binds_cargo_metadata_to_the_checked_out_commit(self):
-        verify_checkout(self.repository, "0.1.0", self.commit)
+    def test_preflight_checks_history_and_reads_version_from_the_selected_commit(self):
+        verify_checkout(self.repository, "0.1.0", self.commit, workflow_commit=self.commit)
+        (self.repository / "Cargo.toml").write_bytes(SYNTHETIC_CARGO_FILES["Cargo.toml"].replace(b"0.1.0", b"0.1.1"))
+        self.git("add", "Cargo.toml")
+        workflow_commit = self.commit_source()
+        verify_checkout(self.repository, "0.1.0", self.commit, workflow_commit=workflow_commit)
         with self.assertRaisesRegex(ValueError, "checked-out commit"):
-            verify_checkout(self.repository, "0.1.0", "1" * 40)
+            verify_checkout(self.repository, "0.1.0", self.commit, workflow_commit=self.commit)
         with self.assertRaisesRegex(ValueError, "workspace version does not match"):
-            verify_checkout(self.repository, "0.1.1", self.commit)
+            verify_checkout(self.repository, "0.1.1", self.commit, workflow_commit=workflow_commit)
+        self.git("checkout", "--detach", self.commit)
+        with self.assertRaisesRegex(ValueError, "outside the main history"):
+            verify_checkout(self.repository, "0.1.0", workflow_commit, workflow_commit=self.commit)
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        with self.assertRaisesRegex(ValueError, "must identify a commit"):
+            verify_checkout(self.repository, "0.1.0", tree, workflow_commit=self.commit)
 
     def test_draft_rebuild_requires_the_reviewed_manifest_and_formula(self):
         digests = self.assemble()

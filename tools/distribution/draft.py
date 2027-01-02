@@ -7,25 +7,29 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tarfile
 import tempfile
 from urllib.parse import urlencode
+import zlib
 
 from archive import ROOT, read_regular
-from assets import MANIFEST, PROVENANCE, STABLE_VERSION, file_digest, require_digest, verified_assets
-from github import MAIN_REF, REPOSITORY, get_json, paged_records, release_writer, require_main_scope
-from preflight import ci_evidence_key, main_ci
+from assets import MANIFEST, PROVENANCE, STABLE_VERSION, file_digest, require_digest, source_name, verified_assets
+from github import FULL_SHA, REPOSITORY, get_json, paged_records, release_writer, require_main_scope
+from preflight import ci_evidence_key, main_ci, release_ci
+from provenance import verify_provenance
+from source import verify_source
 
 
-def create_draft(directory, bundle, *, version, repository, ref, commit, approved_commit, manifest_digest,
+def create_draft(directory, bundle, *, version, repository, ref, workflow_commit, commit, approved_commit, manifest_digest,
                  release_run, release_attempt, ci_evidence, write, run=subprocess.check_output, read=get_json,
                  review_ci=main_ci):
-    require_main_scope(repository, ref, commit)
-    if approved_commit != commit or not STABLE_VERSION.fullmatch(version):
+    require_main_scope(repository, ref, workflow_commit)
+    if not FULL_SHA.fullmatch(commit) or approved_commit != commit or not STABLE_VERSION.fullmatch(version):
         raise ValueError("Expected the approved commit and stable release version.")
     if bundle.name != PROVENANCE:
         raise ValueError("Expected the release provenance bundle.")
     evidence = ci_evidence.split(":")
-    if len(evidence) != 4 or evidence[:2] != [str(release_run), str(release_attempt)]:
+    if len(evidence) != 6 or evidence[:2] != [str(release_run), str(release_attempt)]:
         raise ValueError("Run preflight again in this release attempt before creating a draft.")
     assets = verified_assets(directory, version)
 
@@ -39,11 +43,9 @@ def create_draft(directory, bundle, *, version, repository, ref, commit, approve
         attachments = verified_assets(snapshot, version, with_provenance=True)
         manifest = snapshot / MANIFEST
         require_digest(MANIFEST, file_digest(manifest), manifest_digest)
-        run([
-            "gh", "attestation", "verify", str(manifest), "--bundle", str(snapshot / PROVENANCE),
-            "--repo", REPOSITORY, "--signer-workflow", f"{REPOSITORY}/.github/workflows/release.yml",
-            "--source-ref", MAIN_REF, "--source-digest", commit, "--deny-self-hosted-runners",
-        ])
+        verify_provenance(manifest, snapshot / PROVENANCE, version, commit, workflow_commit,
+                          run_id=release_run, attempt=release_attempt, run=run)
+        verify_source(snapshot / source_name(version), ROOT, version, commit)
 
         tag = f"v{version}"
         releases = f"repos/{REPOSITORY}/releases"
@@ -59,7 +61,8 @@ def create_draft(directory, bundle, *, version, repository, ref, commit, approve
             tag, commit, f"https://github.com/{REPOSITORY}.git",
         ]
         tagged_before = run(tag_check).decode("ascii").strip()
-        if ci_evidence_key(release_run, release_attempt, *review_ci(commit, read=read)) != ci_evidence:
+        current_ci = release_ci(commit, workflow_commit, read=read, review=review_ci)
+        if ci_evidence_key(release_run, release_attempt, *current_ci) != ci_evidence:
             raise ValueError("Main CI changed after preflight. Review the current attempt before creating a draft.")
 
         try:
@@ -106,12 +109,14 @@ def main():
             raise ValueError("Draft creation requires explicit approval.")
         release_id = create_draft(
             args.assets, args.bundle, version=env["RELEASE_VERSION"], repository=env["GITHUB_REPOSITORY"],
-            ref=env["GITHUB_REF"], commit=env["GITHUB_SHA"], approved_commit=env["CANDIDATE_SHA"],
+            ref=env["GITHUB_REF"], workflow_commit=env["GITHUB_SHA"], commit=env["SOURCE_SHA"],
+            approved_commit=env["CANDIDATE_SHA"],
             manifest_digest=env["REVIEWED_MANIFEST"], release_run=int(env["GITHUB_RUN_ID"]),
             release_attempt=int(env["GITHUB_RUN_ATTEMPT"]), ci_evidence=env["CI_EVIDENCE"],
             write=release_writer(env["GH_TOKEN"]),
         )
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
+    except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError,
+            subprocess.SubprocessError, tarfile.TarError, zlib.error) as error:
         parser.exit(1, f"zorki release draft: {error}\n")
     print(f"Verified the completed attachment upload for draft {release_id}.")
 

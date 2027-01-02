@@ -8,25 +8,36 @@ import subprocess
 
 from archive import ROOT
 from assets import SHA256, STABLE_VERSION
-from github import MAIN_REF, REPOSITORY, get_json, paged_records, require_main_scope
+from github import FULL_SHA, MAIN_REF, REPOSITORY, get_json, paged_records, require_main_scope
 
 
-def check_inputs(version, repository, ref, commit, *, draft, approved_commit, manifest, formula):
-    require_main_scope(repository, ref, commit)
+def check_inputs(version, repository, ref, workflow_commit, *, draft, candidate, manifest, formula):
+    require_main_scope(repository, ref, workflow_commit)
     if not STABLE_VERSION.fullmatch(version):
         raise ValueError("Use a stable Cargo version such as 0.1.0.")
+    if candidate and not FULL_SHA.fullmatch(candidate):
+        raise ValueError("Enter the full SHA of the candidate source commit.")
     if draft:
-        if approved_commit != commit:
-            raise ValueError("Draft preparation requires the full approved SHA to match this run.")
+        if not candidate:
+            raise ValueError("Draft preparation requires the full approved source SHA.")
         if not SHA256.fullmatch(manifest) or not SHA256.fullmatch(formula):
             raise ValueError("Draft preparation requires both reviewed SHA-256 digests.")
+    return candidate or workflow_commit
 
 
-def verify_checkout(repository, version, commit):
+def verify_checkout(repository, version, commit, *, workflow_commit):
     from source import check_version, git
 
-    if git(repository, "rev-parse", "HEAD").decode("ascii").strip() != commit:
-        raise ValueError("The checked-out commit does not match the release SHA.")
+    if git(repository, "rev-parse", "HEAD").decode("ascii").strip() != workflow_commit:
+        raise ValueError("The checked-out commit does not match the workflow SHA.")
+    if git(repository, "cat-file", "-t", commit) != b"commit\n":
+        raise ValueError("The source SHA must identify a commit.")
+    try:
+        git(repository, "merge-base", "--is-ancestor", commit, workflow_commit)
+    except subprocess.CalledProcessError as error:
+        if error.returncode == 1:
+            raise ValueError("The source commit is outside the main history of this workflow run.") from error
+        raise
     names = ("Cargo.toml", "Cargo.lock", "crates/zorki/Cargo.toml", "crates/zorki-core/Cargo.toml")
     check_version({name: git(repository, "show", f"{commit}:{name}") for name in names}, version)
 
@@ -72,8 +83,19 @@ def main_ci(commit, *, read=get_json):
     return run_id, attempt
 
 
-def ci_evidence_key(release_run, release_attempt, ci_run, ci_attempt):
-    numbers = (release_run, release_attempt, ci_run, ci_attempt)
+def release_ci(commit, workflow_commit, *, read=get_json, review=main_ci):
+    source_ci = review(commit, read=read)
+    if workflow_commit == commit:
+        return source_ci, source_ci
+    try:
+        workflow_ci = review(workflow_commit, read=read)
+    except ValueError as error:
+        raise ValueError(f"Workflow commit CI did not pass. {error}") from error
+    return source_ci, workflow_ci
+
+
+def ci_evidence_key(release_run, release_attempt, source_ci, workflow_ci):
+    numbers = (release_run, release_attempt, *source_ci, *workflow_ci)
     if any(type(number) is not int or number < 1 for number in numbers):
         raise ValueError("Invalid release or CI run evidence.")
     return ":".join(str(number) for number in numbers)
@@ -86,23 +108,26 @@ def main():
     args = parser.parse_args()
     try:
         env = os.environ
-        version, commit = env["RELEASE_VERSION"], env["GITHUB_SHA"]
-        check_inputs(
-            version, env["GITHUB_REPOSITORY"], env["GITHUB_REF"], commit,
-            draft=env["PREPARE_DRAFT"] == "true", approved_commit=env.get("CANDIDATE_SHA", ""),
+        version, workflow_commit = env["RELEASE_VERSION"], env["GITHUB_SHA"]
+        commit = check_inputs(
+            version, env["GITHUB_REPOSITORY"], env["GITHUB_REF"], workflow_commit,
+            draft=env["PREPARE_DRAFT"] == "true", candidate=env.get("CANDIDATE_SHA", ""),
             manifest=env.get("REVIEWED_MANIFEST", ""), formula=env.get("REVIEWED_FORMULA", ""),
         )
-        verify_checkout(ROOT, version, commit)
-        run_id, attempt = main_ci(commit)
-        evidence = f"Main CI run `{run_id}` attempt `{attempt}` passed for `{commit}`.\n"
+        verify_checkout(ROOT, version, commit, workflow_commit=workflow_commit)
+        source_ci, workflow_ci = release_ci(commit, workflow_commit)
+        evidence = (
+            f"Main CI run `{source_ci[0]}` attempt `{source_ci[1]}` passed for source commit `{commit}`.\n"
+            f"\nMain CI run `{workflow_ci[0]}` attempt `{workflow_ci[1]}` passed for workflow commit `{workflow_commit}`.\n"
+        )
         print(evidence, end="")
         if args.summary is not None:
             with args.summary.open("a", encoding="utf-8") as file:
                 file.write(evidence)
         if args.github_output is not None:
-            binding = ci_evidence_key(int(env["GITHUB_RUN_ID"]), int(env["GITHUB_RUN_ATTEMPT"]), run_id, attempt)
+            binding = ci_evidence_key(int(env["GITHUB_RUN_ID"]), int(env["GITHUB_RUN_ATTEMPT"]), source_ci, workflow_ci)
             with args.github_output.open("a", encoding="utf-8") as file:
-                file.write(f"ci_evidence={binding}\n")
+                file.write(f"source_sha={commit}\nci_evidence={binding}\n")
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
         parser.exit(1, f"zorki release preflight: {error}\n")
 

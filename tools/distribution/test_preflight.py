@@ -1,16 +1,20 @@
 """Verify exact main CI attempts using synthetic GitHub responses."""
 
+import os
+from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
 sys.dont_write_bytecode = True
 from github import MAIN_REF, REPOSITORY, get_json
-from preflight import check_inputs, main_ci
+from preflight import check_inputs, main, main_ci, release_ci
 
 
 COMMIT = "1" * 40
+WORKFLOW_COMMIT = "2" * 40
 
 
 class PreflightTests(unittest.TestCase):
@@ -83,15 +87,56 @@ class PreflightTests(unittest.TestCase):
         run.assert_called_once_with(["gh", "api", "--method", "GET", "--paginate", "--slurp", "repos/test/repo/releases"])
 
     def test_candidate_inputs_and_draft_approval(self):
-        candidate = ("0.1.0", REPOSITORY, MAIN_REF, COMMIT)
-        check_inputs(*candidate, draft=False, approved_commit="", manifest="", formula="")
-        check_inputs(*candidate, draft=True, approved_commit=COMMIT, manifest="2" * 64, formula="3" * 64)
+        scope = ("0.1.0", REPOSITORY, MAIN_REF, WORKFLOW_COMMIT)
+        self.assertEqual(check_inputs(*scope, draft=False, candidate="", manifest="", formula=""), WORKFLOW_COMMIT)
+        self.assertEqual(check_inputs(*scope, draft=False, candidate=COMMIT, manifest="", formula=""), COMMIT)
+        self.assertEqual(check_inputs(*scope, draft=True, candidate=COMMIT, manifest="2" * 64, formula="3" * 64), COMMIT)
         for approval in (
-            {"approved_commit": "2" * 40, "manifest": "2" * 64, "formula": "3" * 64},
-            {"approved_commit": COMMIT, "manifest": "2" * 64, "formula": ""},
+            {"candidate": "", "manifest": "2" * 64, "formula": "3" * 64},
+            {"candidate": COMMIT[:7], "manifest": "2" * 64, "formula": "3" * 64},
+            {"candidate": COMMIT, "manifest": "2" * 64, "formula": ""},
         ):
             with self.subTest(approval=approval), self.assertRaises(ValueError):
-                check_inputs(*candidate, draft=True, **approval)
+                check_inputs(*scope, draft=True, **approval)
+        with self.assertRaisesRegex(ValueError, "main ref"):
+            check_inputs("0.1.0", REPOSITORY, "refs/tags/v0.1.0", WORKFLOW_COMMIT,
+                         draft=False, candidate=COMMIT, manifest="", formula="")
+
+    def test_preflight_publishes_the_selected_source_sha_and_ci_attempt(self):
+        env = {
+            "RELEASE_VERSION": "0.1.0", "GITHUB_SHA": WORKFLOW_COMMIT, "GITHUB_REPOSITORY": REPOSITORY,
+            "GITHUB_REF": MAIN_REF, "PREPARE_DRAFT": "false", "CANDIDATE_SHA": COMMIT,
+            "GITHUB_RUN_ID": "71", "GITHUB_RUN_ATTEMPT": "2",
+        }
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.dict(os.environ, env, clear=True):
+            output, summary = Path(temporary) / "output", Path(temporary) / "summary"
+            argv = ["preflight.py", "--github-output", str(output), "--summary", str(summary)]
+            with (
+                mock.patch.object(sys, "argv", argv),
+                mock.patch("preflight.verify_checkout") as verify,
+                mock.patch("preflight.release_ci", return_value=((13, 2), (14, 1))) as review,
+                mock.patch("sys.stdout"),
+            ):
+                main()
+            self.assertEqual(output.read_text(), f"source_sha={COMMIT}\nci_evidence=71:2:13:2:14:1\n")
+            self.assertIn(WORKFLOW_COMMIT, summary.read_text())
+            self.assertIn(COMMIT, summary.read_text())
+            self.assertEqual(verify.call_args.args[1:], ("0.1.0", COMMIT))
+            self.assertEqual(verify.call_args.kwargs, {"workflow_commit": WORKFLOW_COMMIT})
+            review.assert_called_once_with(COMMIT, WORKFLOW_COMMIT)
+
+    def test_release_ci_requires_the_workflow_commit_to_pass_even_if_source_ci_passed(self):
+        read = mock.Mock()
+        review = mock.Mock(side_effect=[(13, 2), ValueError("All checks passed failed.")])
+        with self.assertRaisesRegex(ValueError, "Workflow commit CI did not pass"):
+            release_ci(COMMIT, WORKFLOW_COMMIT, read=read, review=review)
+        self.assertEqual(review.call_args_list, [mock.call(COMMIT, read=read), mock.call(WORKFLOW_COMMIT, read=read)])
+
+    def test_release_ci_uses_one_lookup_when_workflow_and_source_match(self):
+        read = mock.Mock()
+        review = mock.Mock(return_value=(13, 2))
+        self.assertEqual(release_ci(COMMIT, COMMIT, read=read, review=review), ((13, 2), (13, 2)))
+        review.assert_called_once_with(COMMIT, read=read)
 
 
 if __name__ == "__main__":

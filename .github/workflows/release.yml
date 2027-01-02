@@ -12,7 +12,7 @@ on:
         default: false
         type: boolean
       candidate_sha:
-        description: Full commit SHA from the approved candidate run (required for a draft)
+        description: Full source SHA from main history (defaults to the current main SHA for a candidate, required for a draft)
         required: false
         type: string
       manifest_sha256:
@@ -42,19 +42,21 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      actions: read # Review the exact main CI run and attempt.
+      actions: read # Review main CI for the source and workflow revisions.
     outputs:
       ci_evidence: ${{ steps.review.outputs.ci_evidence }}
+      source_sha: ${{ steps.review.outputs.source_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: '0.11.19'
           enable-cache: false
-      - name: Review the checked-out source and exact CI attempt
+      - name: Verify the selected source and the main CI attempts
         id: review
         env:
           GH_TOKEN: ${{ github.token }}
@@ -89,11 +91,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.preflight.outputs.source_sha }}
           persist-credentials: false
       - name: Prepare the locked build
         shell: bash
+        env:
+          SOURCE_SHA: ${{ needs.preflight.outputs.source_sha }}
         run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update \
             --component rust-docs --component rustfmt --component clippy
           cargo fetch --locked --target "$TARGET"
@@ -119,13 +124,14 @@ jobs:
 
   assemble:
     name: Verify the complete release set
-    needs: build
+    needs: [preflight, build]
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -142,6 +148,7 @@ jobs:
             python --version
       - name: Assemble verified assets and check Homebrew formula syntax
         env:
+          SOURCE_SHA: ${{ needs.preflight.outputs.source_sha }}
           PREPARE_DRAFT: ${{ inputs.prepare_draft }}
           REVIEWED_MANIFEST: ${{ inputs.manifest_sha256 }}
           REVIEWED_FORMULA: ${{ inputs.formula_sha256 }}
@@ -151,7 +158,7 @@ jobs:
             python tools/distribution/test_release.py
           uv run --offline --no-project --python 3.13 --with-requirements integrations/ci/requirements.txt \
             python tools/distribution/release.py --version "$RELEASE_VERSION" \
-              --schema-dir "$RUNNER_TEMP/cyclonedx-1.6" --source-commit "$GITHUB_SHA" \
+              --schema-dir "$RUNNER_TEMP/cyclonedx-1.6" --source-commit "$SOURCE_SHA" \
               --inputs native-builds --output prepared --summary "$GITHUB_STEP_SUMMARY" \
               --prepare-draft "$PREPARE_DRAFT" --reviewed-manifest "$REVIEWED_MANIFEST" --reviewed-formula "$REVIEWED_FORMULA"
           ruby -c prepared/Formula/zorki.rb
@@ -172,8 +179,8 @@ jobs:
 
   attest:
     name: Attest the verified release assets
-    needs: assemble
-    if: inputs.prepare_draft && inputs.candidate_sha == github.sha && github.repository == 'zorki-labs/zorki' && github.ref == 'refs/heads/main'
+    needs: [preflight, assemble]
+    if: inputs.prepare_draft && inputs.candidate_sha == needs.preflight.outputs.source_sha && github.repository == 'zorki-labs/zorki' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:
@@ -196,11 +203,21 @@ jobs:
         run: >-
           python3 tools/distribution/assets.py --version "$RELEASE_VERSION" --manifest-sha256 "$REVIEWED_MANIFEST"
           --github-output "$GITHUB_OUTPUT" assets
+      - name: Record the source and workflow commits in the SLSA predicate
+        env:
+          SOURCE_SHA: ${{ needs.preflight.outputs.source_sha }}
+        run: >-
+          python3 tools/distribution/provenance.py --version "$RELEASE_VERSION"
+          --source-commit "$SOURCE_SHA" --workflow-commit "$GITHUB_SHA"
+          generate --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"
+          > "$RUNNER_TEMP/release-predicate.json"
       - name: Sign build provenance
         id: provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: ${{ steps.verified.outputs.paths }}
+          predicate-type: https://slsa.dev/provenance/v1
+          predicate-path: ${{ runner.temp }}/release-predicate.json
       - name: Preserve the provenance bundle
         env:
           BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
@@ -216,17 +233,18 @@ jobs:
   draft:
     name: Create the release draft
     needs: [preflight, attest]
-    if: inputs.prepare_draft && inputs.candidate_sha == github.sha && github.repository == 'zorki-labs/zorki' && github.ref == 'refs/heads/main'
+    if: inputs.prepare_draft && inputs.candidate_sha == needs.preflight.outputs.source_sha && github.repository == 'zorki-labs/zorki' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:
       contents: write # Create and attach assets to a GitHub Release draft.
       attestations: read # Verify provenance before creating the draft.
-      actions: read # Refresh the main CI attempt immediately before the draft write.
+      actions: read # Refresh both main CI attempts immediately before the draft write.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -236,12 +254,19 @@ jobs:
         with:
           name: release-provenance
           path: provenance
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.11.19'
+          enable-cache: false
       - name: Verify provenance and create the draft on the built commit
         env:
           GH_TOKEN: ${{ github.token }}
           GIT_TERMINAL_PROMPT: "0"
           PREPARE_DRAFT: ${{ inputs.prepare_draft }}
+          SOURCE_SHA: ${{ needs.preflight.outputs.source_sha }}
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
           REVIEWED_MANIFEST: ${{ inputs.manifest_sha256 }}
           CI_EVIDENCE: ${{ needs.preflight.outputs.ci_evidence }}
-        run: python3 tools/distribution/draft.py --assets assets --bundle provenance/zorki-build-provenance.sigstore.json
+        run: >-
+          uv run --no-project --python 3.13 python tools/distribution/draft.py
+          --assets assets --bundle provenance/zorki-build-provenance.sigstore.json
