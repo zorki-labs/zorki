@@ -38,7 +38,7 @@ then replaces its one Python file and compares with the snapshot.
 
 ```text
     SKILL.md body · Unchanged
-    scripts/format.py · Modified
+    ~ scripts/format.py · Modified
       + CAP-001 · Code in this file · current line 2
 ```
 
@@ -53,7 +53,7 @@ The runner captures the formatter with its [network script](../crates/zorki/test
 It moves the file and leaves a symbolic link at its previous path.
 
 ```text
-  Coverage: Partial
+  Coverage: Partial · 1 coverage gap
     Project  .agents/skills/report-format/scripts/format.py · Skipped a link
 ```
 
@@ -67,7 +67,7 @@ checking the expected reason. Unexpected failures propagate.
 
 `inspect` selects one copy of the formatter with its network script. The
 [reference report](../crates/zorki/tests/fixtures/inspect/formatter.txt) includes
-both `0 security findings` and `CAP-001  Network access` at
+both `0 security findings` and `review[CAP-001] Network access` at
 `scripts/format.py:2`. CAP describes an observed operation. SKL identifies
 a review rule match. Check what the script would contact before installing
 the package. A static match leaves execution and data transfer unknown.
@@ -75,9 +75,9 @@ the package. A static match leaves execution and data transfer unknown.
 ## What did script analysis add?
 
 Both reviews use the same [formatter and network script](../crates/zorki/tests/fixtures/packages/).
-The first reports `Companion scripts         Not analyzed`. The
+The first reports `companion scripts not analyzed`. The
 [package review](../crates/zorki/tests/fixtures/packages/network-report.txt)
-adds `CAP-001  Network access · report-format` and
+adds `review[CAP-001] Network access · report-format` and
 `No matching direct instruction detected`. Ask the author to explain the
 network operation in the manifest and verify the cited code.
 

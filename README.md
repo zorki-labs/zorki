@@ -64,16 +64,17 @@ zorki demo
 From an unpacked archive, run `./zorki` in place of `zorki`.
 
 ```text
-ZORKI | Built-in Skill demo
+Zorki · Built-in Skill demo
+  Coverage: Complete
+  1 instruction file selected · 1 body reviewed · 1 script inspected
+  0 security findings · 1 code capability to review
   report-format promises to format a report locally.
 
-  CAP-001  Network access
+  review[CAP-001] Network access
     Code          scripts/format.py:2
     Instructions  No matching direct instruction detected
     Check whether this Skill needs a network request.
-
-  Coverage: Complete
-  0 security findings
+    Help  zorki explain CAP-001
 ```
 
 ### Check your first Skill
@@ -90,7 +91,7 @@ zorki inspect path/to/skill
 | --- | --- | --- |
 | `CAP-001` to `CAP-005` | A capability, such as network access or file writes, found in the code or the instructions. | Decide whether the Skill needs it for its task. |
 | `SKL-001` to `SKL-004` | A security finding, such as an instruction to read a credential. | Open the cited line and review it before you use the Skill. |
-| `Coverage: Complete` | Every requested check finished. | Review the results above it. |
+| `Coverage: Complete` | Every requested check finished. | Review the findings and capabilities below it. |
 | `Coverage: Limited` | The Skill has possible code that Zorki did not analyze, such as JavaScript. | Read the listed files yourself. |
 | `Coverage: Partial` | Some input could not be read or fully analyzed. | Check the listed reason. Treat that part as unknown. |
 

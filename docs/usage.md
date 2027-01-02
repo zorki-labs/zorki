@@ -14,8 +14,8 @@ contains `SKILL.md`.
 zorki inspect path/to/skill
 ```
 
-1. Read `Coverage` first. It tells you whether the report covers the whole
-   Skill. Open any file listed as possible code or partially inspected.
+1. Read `Coverage` first. It describes the requested checks. Review anything
+   listed as possible code, skipped or partially inspected.
 2. Review each `SKL` finding at the cited line.
 3. Compare the `CAP` entries with what the Skill promises.
    `No matching direct instruction detected` means that the code does something
@@ -27,7 +27,7 @@ Run `zorki demo` to see these checks on a built-in formatter with no local
 inputs. To try the same inspection on files, run the
 [synthetic Skill example](../examples/README.md#what-can-a-skill-do-before-i-install-it).
 
-## Review what is already installed
+## Review discovered Skills
 
 ```sh
 zorki list
@@ -59,10 +59,10 @@ zorki changes --packages
 ```
 
 ```text
-  Modified · report-format
+  ~ Modified · report-format
     Project  .agents/skills/report-format
     SKILL.md body · Unchanged
-    scripts/format.py · Modified
+    ~ scripts/format.py · Modified
       + CAP-001 · Code in this file · current line 2
     + CAP-001 Network access · Code
       Code · scripts/format.py:2
@@ -153,6 +153,26 @@ earlier. Zorki cannot tell which version applies, so read the cited line.
 | `list`, `review` | Report produced, including findings or partial coverage | No report | Invalid arguments |
 
 Findings do not fail a command. See [CI and JSON](ci.md) for automation.
+
+## Terminal output
+
+Coverage and counts come first. The report lists each finding, capability or
+candidate with its observed locations. Use `zorki explain ID` to see the basis
+and limitations. Changes use `+` added, `~` modified, `-` removed and `?`
+unknown, with a text label.
+
+| Option | Effect |
+| --- | --- |
+| `-v`, `--verbose` | Adds evidence, versions and coverage detail to `list`, `review`, `inspect` and `changes`. |
+| `-vv` | Also prints phase diagnostics on stderr. CI reports phase names and counts without timings. |
+| `--quiet` | Shows counts, coverage and warnings on the summary, discovery reports, human inspection, MCP reports and demos. Conflicts with verbosity and JSON. |
+| `--color auto\|always\|never` | Auto respects redirection, `TERM=dumb` and nonempty `NO_COLOR` per stream. Always requests styling for human text outside CI. Windows consoles require virtual terminal support. |
+| `--no-progress` | Suppresses live updates independently of color. |
+
+Interactive scans report elapsed time. With both streams on a supported
+terminal, slow scans show a transient phase indicator on stderr after about
+300 ms. Quiet mode and `-vv` suppress the indicator. CI and JSON use plain,
+deterministic output even when `--color always` is set.
 
 ## Redirected output
 

@@ -1,7 +1,10 @@
 use std::fmt;
 use std::io::{self, Write};
 
-use unicode_width::UnicodeWidthChar;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+use zorki_core::coverage::Coverage;
+use zorki_core::rules::Priority;
 
 use crate::evidence::is_bidi_control;
 
@@ -28,6 +31,31 @@ impl Layout {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Tone {
+    Plain,
+    Heading,
+    Complete,
+    Warning,
+    Observation,
+    Error,
+    Metadata,
+}
+
+impl Tone {
+    fn sgr(self) -> Option<&'static str> {
+        match self {
+            Self::Plain => None,
+            Self::Heading => Some("1"),
+            Self::Complete => Some("32"),
+            Self::Warning => Some("33"),
+            Self::Observation => Some("36"),
+            Self::Error => Some("31"),
+            Self::Metadata => Some("2"),
+        }
+    }
+}
+
 pub(crate) struct Text<'a> {
     out: &'a mut dyn Write,
     layout: Layout,
@@ -43,28 +71,77 @@ impl<'a> Text<'a> {
     }
 
     pub(crate) fn heading(&mut self, title: fmt::Arguments<'_>) -> io::Result<()> {
-        self.styled("1", title)
+        self.tinted(Tone::Heading, "", &title.to_string())
+    }
+
+    pub(crate) fn coverage(&mut self, coverage: Coverage, detail: Option<&str>) -> io::Result<()> {
+        let (tone, label) = match coverage {
+            Coverage::Complete => (Tone::Complete, "Complete"),
+            Coverage::Limited => (Tone::Warning, "Limited"),
+            Coverage::Partial => (Tone::Warning, "Partial"),
+        };
+        let text = match detail {
+            Some(detail) => format!("Coverage: {label} · {detail}"),
+            None => format!("Coverage: {label}"),
+        };
+        self.tinted(tone, "  ", &text)
+    }
+
+    pub(super) fn finding(
+        &mut self,
+        id: &str,
+        title: fmt::Arguments<'_>,
+        priority: Priority,
+    ) -> io::Result<()> {
+        let tone = if priority == Priority::High {
+            Tone::Error
+        } else {
+            Tone::Warning
+        };
+        self.diagnostic(tone, "finding", id, title)
+    }
+
+    pub(super) fn diagnostic(
+        &mut self,
+        tone: Tone,
+        label: &str,
+        id: &str,
+        title: fmt::Arguments<'_>,
+    ) -> io::Result<()> {
+        writeln!(self)?;
+        self.tinted(tone, "  ", &format!("{label}[{id}] {title}"))
+    }
+
+    pub(super) fn help(&mut self, id: &str) -> io::Result<()> {
+        self.tinted(Tone::Metadata, "    ", &format!("Help  zorki explain {id}"))
     }
 
     pub(crate) fn elapsed(&mut self, duration: std::time::Duration) -> io::Result<()> {
-        self.styled("2", format_args!("Elapsed: {} ms", duration.as_millis()))
+        self.tinted(
+            Tone::Metadata,
+            "",
+            &format!("Elapsed: {} ms", duration.as_millis()),
+        )
     }
 
-    fn styled(&mut self, sgr: &str, text: fmt::Arguments<'_>) -> io::Result<()> {
-        if self.layout.color {
-            writeln!(self.out, "\x1b[{sgr}m{text}\x1b[0m")
-        } else {
-            writeln!(self.out, "{text}")
-        }
+    pub(super) fn line(&mut self, padding: &str, text: &str) -> io::Result<()> {
+        self.tinted(Tone::Plain, padding, text)
     }
 
-    pub(super) fn line(&mut self, padding: &str, mut text: &str) -> io::Result<()> {
+    pub(super) fn tinted(&mut self, tone: Tone, padding: &str, mut text: &str) -> io::Result<()> {
         let width = self.layout.columns.saturating_sub(padding.len()).max(2);
+        let style = if self.layout.color { tone.sgr() } else { None };
         loop {
-            let Some(split) = wrap_at(text, width) else {
-                return writeln!(self.out, "{padding}{text}");
+            let split = wrap_at(text, width);
+            let line = split.map_or(text, |end| &text[..end]);
+            if let Some(sgr) = style {
+                writeln!(self.out, "{padding}\x1b[{sgr}m{line}\x1b[0m")?;
+            } else {
+                writeln!(self.out, "{padding}{line}")?;
+            }
+            let Some(split) = split else {
+                return Ok(());
             };
-            writeln!(self.out, "{padding}{}", &text[..split])?;
             text = text[split..].strip_prefix(' ').unwrap_or(&text[split..]);
         }
     }
@@ -85,14 +162,24 @@ impl Write for Text<'_> {
 }
 
 fn wrap_at(text: &str, width: usize) -> Option<usize> {
+    if text.is_ascii() {
+        if text.len() <= width {
+            return None;
+        }
+        let split = text.as_bytes()[1..=width]
+            .iter()
+            .rposition(|&byte| byte == b' ');
+        return Some(split.map_or(width, |index| index + 1));
+    }
+
     let mut columns = 0;
     let mut space = None;
-    for (index, letter) in text.char_indices() {
-        columns += letter.width().unwrap_or_default();
-        if columns > width {
+    for (index, grapheme) in text.grapheme_indices(true) {
+        columns += grapheme.width();
+        if columns > width && index > 0 {
             return Some(space.unwrap_or(index));
         }
-        if letter == ' ' && index > 0 {
+        if grapheme == " " && index > 0 {
             space = Some(index);
         }
     }
@@ -130,6 +217,16 @@ mod tests {
             rendered.lines().map(str::trim_start).collect::<String>(),
             name
         );
+    }
+
+    #[test]
+    fn wrapping_keeps_joined_emoji_and_combining_marks_together() {
+        let mut bytes = Vec::new();
+        Text::new(&mut bytes, Layout::new(6, false))
+            .line("", "資料👩‍💻é")
+            .unwrap();
+        assert_eq!(String::from_utf8(bytes).unwrap(), "資料👩‍💻\né\n");
+        assert_eq!(wrap_at("資料👩‍💻", 5), Some("資料".len()));
     }
 
     #[test]

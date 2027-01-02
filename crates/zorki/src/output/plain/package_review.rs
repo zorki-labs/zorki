@@ -11,9 +11,8 @@ use zorki_core::skill_package::{
 };
 
 use super::inventory::{plural, safe_text, wrapped};
+use super::layout::Tone;
 use super::review::{capability_label, skill_path};
-
-pub(super) const LIMITED: &str = "Limited · Possible code was not analyzed";
 
 /// Part of each package that review and comparison cover.
 pub(super) const PACKAGE_SCOPE: &str = "SKILL.md and direct scripts/ entries";
@@ -46,35 +45,14 @@ pub(super) fn render_observations(
     verbose: bool,
 ) -> io::Result<()> {
     let summary = packages.summary();
-    let count = summary.observed_pairs();
-    writeln!(
-        out,
-        "\n  {count} code {} to review",
-        plural(count, "capability", "capabilities")
-    )?;
-    let ambiguous = summary.ambiguous_pairs();
-    if ambiguous != 0 {
+    if summary.observed_pairs() == 0
+        && summary.ambiguous_pairs() == 0
+        && summary.has_complete_scripts()
+    {
         writeln!(
             out,
-            "  {ambiguous} ambiguous {}",
-            plural(ambiguous, "candidate", "candidates")
+            "\n  No supported operations recognized in the inspected scripts."
         )?;
-    }
-    if count == 0 && ambiguous == 0 && summary.has_complete_scripts() {
-        writeln!(
-            out,
-            "  No supported operations recognized in the inspected scripts."
-        )?;
-    }
-    for (capability, count) in summary.code_skills() {
-        if count > 0 {
-            writeln!(
-                out,
-                "    {} · {count} {}",
-                capability_label(capability),
-                plural(count, "skill", "skills")
-            )?;
-        }
     }
     let names: BTreeMap<_, _> = inventory
         .inputs()
@@ -98,17 +76,7 @@ pub(super) fn render_observations(
             (verbose || shared_names.contains(name)).then(|| skill_path(inventory, entry.skill()));
         for sources in sources {
             let capability = sources.capability;
-            writeln!(out)?;
-            wrapped(
-                out,
-                "  ",
-                &format!(
-                    "{}  {} · {}",
-                    capability.id(),
-                    capability_label(capability),
-                    safe_text(name)
-                ),
-            )?;
+            render_capability_header(out, &sources, Some(name))?;
             if let Some(path) = &path {
                 wrapped(out, "    ", path)?;
             }
@@ -116,6 +84,7 @@ pub(super) fn render_observations(
             if sources.code_match() == CodeMatch::Observed && sources.text.lacks_direct() {
                 wrapped(out, "    ", capability_check(capability))?;
             }
+            out.help(capability.id())?;
         }
     }
     if verbose {
@@ -126,6 +95,59 @@ pub(super) fn render_observations(
         )?;
     }
     Ok(())
+}
+
+pub(super) fn render_capability_header(
+    out: &mut Text<'_>,
+    sources: &CapabilitySources<'_>,
+    name: Option<&str>,
+) -> io::Result<()> {
+    let (tone, label) = match sources.code_match() {
+        CodeMatch::Observed => (Tone::Observation, "review"),
+        CodeMatch::Ambiguous => (Tone::Warning, "candidate"),
+        _ => (Tone::Observation, "observation"),
+    };
+    let capability = sources.capability;
+    let title = capability_label(capability);
+    match name {
+        Some(name) => out.diagnostic(
+            tone,
+            label,
+            capability.id(),
+            format_args!("{title} · {}", safe_text(name)),
+        ),
+        None => out.diagnostic(tone, label, capability.id(), format_args!("{title}")),
+    }
+}
+
+pub(super) fn render_action_counts(
+    out: &mut Text<'_>,
+    findings: usize,
+    summary: Option<&PackageSummary>,
+) -> io::Result<()> {
+    let mut counts = format!(
+        "{findings} security {}",
+        plural(findings, "finding", "findings")
+    );
+    if let Some(summary) = summary {
+        use std::fmt::Write as _;
+
+        let count = summary.observed_pairs();
+        let _ = write!(
+            counts,
+            " · {count} code {} to review",
+            plural(count, "capability", "capabilities")
+        );
+        let ambiguous = summary.ambiguous_pairs();
+        if ambiguous > 0 {
+            let _ = write!(
+                counts,
+                " · {ambiguous} ambiguous {}",
+                plural(ambiguous, "candidate", "candidates")
+            );
+        }
+    }
+    out.line("  ", &counts)
 }
 
 pub(super) fn render_sources(
@@ -218,7 +240,9 @@ pub(super) fn render_coverage(
     verbose: bool,
 ) -> io::Result<()> {
     let summary = packages.summary();
-    writeln!(out, "    {:<26}{}", "Scripts inspected", summary.inspected)?;
+    if verbose {
+        writeln!(out, "    {:<26}{}", "Scripts inspected", summary.inspected)?;
+    }
     render_coverage_counts(out, summary)?;
 
     for entry in packages.packages() {

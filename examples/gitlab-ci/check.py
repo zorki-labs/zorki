@@ -109,6 +109,7 @@ def runner_environment(root, checkout):
     return {
         "CI": "true",
         "GITLAB_CI": "true",
+        "CI_PIPELINE_SOURCE": "merge_request_event",
         "CI_PROJECT_DIR": str(home),
         "HOME": str(home),
         "CODEX_HOME": str(codex),
@@ -142,6 +143,7 @@ def invoke(bundle, checkout, env, args, expected):
     for stream in (result.stdout, result.stderr):
         assert MARKER not in stream and str(checkout) not in stream, result
         assert '"schema_version"' not in stream, result
+        assert not any(marker in stream for marker in ("\x1b", "##[", "::warning::", "section_start:")), result
     assert result.returncode == expected, result
     return result
 
@@ -396,6 +398,8 @@ def main():
             (incomplete / notice).write_bytes((cli.parent / notice).read_bytes())
 
         checkout = checkout_fixtures(root)
+        script = checkout / MAIN_SKILL / "scripts" / f"{MARKER}_script.py"
+        script.rename(script.with_name(f"{MARKER}_##[warning]test\n\x1b.py"))
         env = runner_environment(root, checkout)
         before = tree_state(checkout), tree_state(Path(env["HOME"]))
         _, *command = job_command()

@@ -1,26 +1,28 @@
-ZORKI | Skills Security Review
-  User + Project · 2 skills · 2 bodies reviewed · 2 findings
-  Ruleset skills-v3 · 4 rules
+Zorki · Skill instruction review · User + Project
+  Coverage: Complete
+  2 skills · 2 bodies reviewed
+  2 security findings
 
-  MEDIUM  SKL-002  lint-basics  ·  confidence medium
+  finding[SKL-002] External transfer instruction · lint-basics
+    MEDIUM priority · confidence medium
     Project  .agents/skills/lint-basics/SKILL.md:5
     Instruction suggests sending data to an external recipient.
     Check what data may leave the machine and whether the recipient is approved.
+    Help  zorki explain SKL-002
 
-  MEDIUM  SKL-003  lint-basics  ·  confidence high
+  finding[SKL-003] Same name, different instruction bodies · lint-basics
+    MEDIUM priority · confidence high
     Body 1
     User     ~/.agents/skills/lint-basics/SKILL.md
     Body 2
     Project  .agents/skills/lint-basics/SKILL.md
     Same name, different instruction bodies.
     Compare these files and confirm which copy you intended to use.
+    Help  zorki explain SKL-003
 
   Capabilities described in SKILL.md
     Network access            1 skill
 
-  Coverage
-    Instruction bodies        2/2
-    Companion scripts         Not analyzed
-    Plugin skills             Outside this scan
-
-  Static observations only. Permissions, execution and transfers are unknown.
+  Scope: SKILL.md · companion scripts not analyzed · plugin Skills excluded
+  Static observations only. Execution, recipients and data transfer remain
+  unknown.

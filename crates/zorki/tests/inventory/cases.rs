@@ -178,7 +178,7 @@ fn unreadable_and_linked_candidates_leave_readable_siblings_visible() {
             .output()
             .unwrap(),
     );
-    assert!(output.contains("Coverage  Partial"));
+    assert!(output.contains("Coverage: Partial"));
     assert!(output.contains("~/.cursor/skills · Skipped a link"));
     assert_eq!(
         output
@@ -261,7 +261,7 @@ fn alternate_project_and_codex_home_limit_discovery() {
             .output()
             .unwrap(),
     );
-    assert!(user.contains("Scope  User only"));
+    assert!(user.contains("Scope: User only"));
     assert!(user.contains("old-codex"));
     assert!(!user.contains("current-skill"));
     assert!(!user.contains("Project |"));
@@ -339,11 +339,11 @@ fn manifest_reads_accept_an_exact_budget_and_report_real_exhaustion() {
     assert!(exact.contains("16 skills"));
     assert!(exact.contains("Path: .agents/skills/sample-15/SKILL.md"));
     assert!(!exact.contains("Inventory byte limit reached"));
-    assert!(!exact.contains("Coverage  Partial"));
+    assert!(!exact.contains("Coverage: Partial"));
 
     write_manifest(16);
     let output = verbose();
     assert!(output.contains("17 skills"));
     assert!(output.contains("Inventory byte limit reached"));
-    assert!(output.contains("Coverage  Partial"));
+    assert!(output.contains("Coverage: Partial"));
 }

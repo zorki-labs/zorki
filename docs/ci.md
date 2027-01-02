@@ -31,6 +31,16 @@ partial inspection exits with 1 and can still write a valid document. The
 paths in the JSON report can contain sensitive identifiers. Restrict access
 to saved copies.
 
+## Human output in CI
+
+With nonempty `CI`, both stdout and stderr stay plain and timing-free, even
+with a pseudo-terminal or `--color always`. Reports go to stdout. Errors and
+opt-in phase diagnostics go to stderr. Keep developer reports out of
+published logs and CI command files. The GitLab adapter uses JSON and prints
+only counts. In CI, a literal `##[` inside a JSON string is written as
+`#\u0023[` to prevent legacy GitHub workflow commands. The decoded JSON
+value stays the same.
+
 ## GitLab CI
 
 The [GitLab pilot](../examples/gitlab-ci/README.md) checks a list of Skills in

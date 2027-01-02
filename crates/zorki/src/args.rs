@@ -17,7 +17,7 @@ Without a command, show a local environment summary.
 
 Local environment
   list       Show assistant configurations, Skills and MCP declarations
-  review     Review installed Skill instructions and optional scripts
+  review     Review discovered Skill instructions and optional scripts
   snapshot   Save, replace or delete a local environment baseline
   changes    Compare the current environment with its saved baseline
 
@@ -63,7 +63,7 @@ pub(crate) struct Args {
     /// Allow local identifiers in redirected output or CI.
     #[arg(long, global = true)]
     pub(crate) allow_redirected_output: bool,
-    /// Show counts and coverage on human reports. Conflicts with verbosity.
+    /// Summarize reports. Excludes snapshot, explain, JSON and -v.
     #[arg(long, global = true)]
     pub(crate) quiet: bool,
     /// Set color for human output outside CI.
@@ -131,7 +131,7 @@ pub(crate) enum Command {
         #[command(flatten)]
         detail: Detail,
     },
-    /// Review installed Skill instructions and optional scripts.
+    /// Review discovered Skill instructions and optional scripts.
     #[command(
         long_about = "Review Skill instructions in user locations and the current project.\nUse --project to replace the project root or --user-only to omit it.\n--packages also reads supported Python and shell files under scripts/.\nUse 'zorki inspect DIR' to read one explicitly selected package.\n-v shows additional evidence, rule limitations and coverage. Read-only.",
         after_help = "Redirected output and CI require --allow-redirected-output before reading.\n\nExit status\n  0  Report produced, including findings or partial coverage\n  1  Output unavailable or consent required\n  2  Invalid arguments"
@@ -148,7 +148,7 @@ pub(crate) enum Command {
     /// Review one downloaded Skill and its supported scripts.
     #[command(
         long_about = "Review one local Skill before installation. Reads SKILL.md and supported\nPython and shell files directly under scripts/ in DIR. Lists other possible\ncode by name without opening it. Use --json for a versioned report, or -v\nfor detailed text. Read-only.",
-        after_help = "Redirected output and CI require --allow-redirected-output before reading,\nincluding with --json. A partial inspection can produce a JSON document.\n\nExit status\n  0  Complete inspection (including findings)\n  1  Unavailable or partial inspection, output failure, or consent required\n  2  Invalid arguments"
+        after_help = "Redirected output and CI require --allow-redirected-output before reading,\nincluding with --json. A partial inspection can produce a JSON document.\n\nExit status\n  0  Complete or limited inspection (including findings)\n  1  Unavailable or partial inspection, output failure, or consent required\n  2  Invalid arguments"
     )]
     Inspect {
         /// Directory containing SKILL.md.

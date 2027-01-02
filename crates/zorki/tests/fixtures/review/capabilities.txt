@@ -1,6 +1,7 @@
-ZORKI | Skills Security Review
-  User + Project · 13 skills · 13 bodies reviewed · 0 findings
-  Ruleset skills-v3 · 4 rules
+Zorki · Skill instruction review · User + Project
+  Coverage: Complete
+  13 skills · 13 bodies reviewed
+  0 security findings
 
   Capabilities described in SKILL.md
     Network access            1 skill
@@ -8,13 +9,8 @@ ZORKI | Skills Security Review
     File writes               1 skill
     Dependency installation   1 skill
     Credential references     1 skill
+  Shared links: 1 matches an already reviewed location
 
-  Coverage
-    Instruction bodies        13/13
-    Shared links              1 matches an already reviewed location
-    Companion scripts         Not analyzed
-    Plugin skills             Outside this scan
-
-  No security rule matches in the reviewed bodies.
-
-  Static observations only. Permissions, execution and transfers are unknown.
+  Scope: SKILL.md · companion scripts not analyzed · plugin Skills excluded
+  Static observations only. Execution, recipients and data transfer remain
+  unknown.

@@ -14,7 +14,7 @@ use zorki_core::skill_package::ANALYZER;
 use zorki_core::skill_review::ReviewReport;
 
 use super::inventory::{origin_text, plural, render_lock_status, safe_text, scope_name, wrapped};
-use super::package_review;
+use super::{layout::Tone, package_review};
 
 pub(crate) fn render_review(
     out: &mut Text<'_>,
@@ -25,11 +25,10 @@ pub(crate) fn render_review(
     let packages = report.packages();
     let summary = packages.map(|packages| packages.summary());
     let title = if packages.is_some() {
-        "Skill Package Review"
+        "Skill package review"
     } else {
-        "Skills Security Review"
+        "Skill instruction review"
     };
-    out.heading(format_args!("ZORKI | {title}"))?;
     let scope = match inventory.project() {
         ProjectScope::UserOnly => "User only",
         ProjectScope::SameAsHome => "User only (project is home)",
@@ -37,69 +36,93 @@ pub(crate) fn render_review(
         ProjectScope::WorkingDirectory | ProjectScope::Selected => "User + Project",
         ProjectScope::NotChecked => "Selected package only",
     };
+    out.heading(format_args!("Zorki · {title} · {scope}"))?;
     let skills = report.skill_count();
     let reviewed = report.bodies_reviewed();
     let findings = report.findings().len();
+    let unverified = report.unverified_links();
+    let coverage_detail = if unverified > 0 {
+        Some(format!(
+            "{unverified} unverified {}",
+            plural(unverified, "link", "links")
+        ))
+    } else if report.coverage() == Coverage::Limited {
+        Some("Possible code was not analyzed".into())
+    } else {
+        None
+    };
+    out.coverage(report.coverage(), coverage_detail.as_deref())?;
     if let Some(summary) = summary {
-        writeln!(out, "  Scope · {scope}")?;
-        wrapped(
-            out,
+        out.line(
             "  ",
             &format!(
-                "{skills} {} · {reviewed} {} reviewed · {} {} inspected · {findings} security {}",
-                plural(skills, "skill", "skills"),
-                plural(reviewed, "body", "bodies"),
+                "{reviewed}/{skills} instruction files reviewed · {} {} inspected",
                 summary.inspected,
-                plural(summary.inspected, "script", "scripts"),
-                plural(findings, "finding", "findings"),
+                plural(summary.inspected, "script", "scripts")
             ),
         )?;
     } else {
-        wrapped(
-            out,
+        out.line(
             "  ",
             &format!(
-                "{scope} · {skills} {} · {reviewed} {} reviewed · {findings} {}",
+                "{skills} {} · {reviewed} {} reviewed",
                 plural(skills, "skill", "skills"),
-                plural(reviewed, "body", "bodies"),
-                plural(findings, "finding", "findings"),
+                plural(reviewed, "body", "bodies")
             ),
         )?;
     }
+    package_review::render_action_counts(out, findings, summary)?;
     if out.quiet() {
-        writeln!(out, "  Coverage: {:?}", report.coverage())?;
+        let metadata_warnings = inventory
+            .inputs()
+            .groups()
+            .iter()
+            .flat_map(|group| &group.skills)
+            .map(|skill| skill.metadata().len())
+            .sum::<usize>();
+        out.line(
+            "  ",
+            &format!(
+                "{} skipped entries · {metadata_warnings} metadata warnings",
+                report.gaps().len()
+            ),
+        )?;
         if let Some(summary) = summary {
-            writeln!(
-                out,
-                "  {} code capabilities to review · {} ambiguous candidates",
-                summary.observed_pairs(),
-                summary.ambiguous_pairs()
-            )?;
+            return package_review::render_coverage_counts(out, summary);
         }
-        return writeln!(
-            out,
-            "  {} skipped entries · {} unverified links",
-            report.gaps().len(),
-            report.unverified_links()
+        let count = report
+            .capability_counts()
+            .filter(|(_, counts)| counts.skills > 0)
+            .count();
+        return out.line(
+            "  ",
+            &format!("{count} instruction capability categories · companion scripts not analyzed"),
         );
     }
-    writeln!(out, "  Ruleset {} · {RULE_COUNT} rules", report.ruleset())?;
-    if summary.is_some() {
-        writeln!(out, "  Script analyzer {ANALYZER}")?;
+    if verbose {
+        out.tinted(
+            Tone::Metadata,
+            "  ",
+            &format!("Ruleset {} · {RULE_COUNT} rules", report.ruleset()),
+        )?;
+        if summary.is_some() {
+            out.tinted(Tone::Metadata, "  ", &format!("Script analyzer {ANALYZER}"))?;
+        }
     }
 
     for finding in report.findings() {
         let rule = finding.rule();
-        writeln!(out)?;
-        wrapped(
-            out,
-            "  ",
+        out.finding(
+            rule.id.as_str(),
+            format_args!("{} · {}", rule.title, safe_text(finding.name())),
+            rule.priority,
+        )?;
+        out.tinted(
+            Tone::Metadata,
+            "    ",
             &format!(
-                "{:<6}  {}  {}  ·  confidence {}",
-                rule.priority,
-                rule.id,
-                safe_text(finding.name()),
-                rule.confidence,
+                "{} priority · confidence {}",
+                rule.priority, rule.confidence
             ),
         )?;
         match &finding.evidence() {
@@ -124,15 +147,16 @@ pub(crate) fn render_review(
         }
         wrapped(out, "    ", rule.basis)?;
         wrapped(out, "    ", rule.recommendation)?;
+        out.help(rule.id.as_str())?;
         if verbose {
             wrapped(out, "    ", &format!("Limit: {}", rule.limitation))?;
         }
     }
 
-    render_capabilities(out, inventory, report, verbose)?;
     if let Some(packages) = packages {
         package_review::render_observations(out, inventory, packages, verbose)?;
     }
+    render_capabilities(out, inventory, report, verbose)?;
     render_coverage(out, inventory, report, verbose)?;
     if let Some(packages) = packages {
         package_review::render_coverage(out, inventory, packages, verbose)?;
@@ -141,7 +165,7 @@ pub(crate) fn render_review(
         writeln!(out, "\n  No Skills found in the selected locations.")?;
     } else if reviewed == 0 {
         writeln!(out, "\n  No instruction bodies could be reviewed.")?;
-    } else if findings == 0 {
+    } else if findings == 0 && verbose {
         writeln!(out, "\n  No security rule matches in the reviewed bodies.")?;
     }
 
@@ -239,17 +263,18 @@ pub(crate) fn render_review(
             },
         )?;
     }
-    if packages.is_some() {
-        writeln!(
-            out,
-            "\n  Execution, recipients and data transfer remain unknown."
-        )
+    writeln!(out)?;
+    let scope = if packages.is_some() {
+        "Scope: SKILL.md and direct scripts/ entries · plugin Skills excluded"
     } else {
-        writeln!(
-            out,
-            "\n  Static observations only. Permissions, execution and transfers are unknown."
-        )
-    }
+        "Scope: SKILL.md · companion scripts not analyzed · plugin Skills excluded"
+    };
+    out.tinted(Tone::Metadata, "  ", scope)?;
+    out.tinted(
+        Tone::Metadata,
+        "  ",
+        "Static observations only. Execution, recipients and data transfer remain unknown.",
+    )
 }
 
 fn render_capabilities(
@@ -262,6 +287,9 @@ fn render_capabilities(
         return Ok(());
     }
     if report.capabilities().is_empty() {
+        if report.packages().is_some() && !verbose {
+            return Ok(());
+        }
         return writeln!(
             out,
             "\n  No supported capabilities observed in the reviewed bodies."
@@ -341,60 +369,77 @@ fn render_coverage(
     report: &ReviewReport,
     verbose: bool,
 ) -> io::Result<()> {
-    if report.coverage() == Coverage::Complete {
-        writeln!(out, "\n  Coverage")?;
-    } else if report.coverage() == Coverage::Limited {
-        writeln!(out, "\n  Coverage: {}", package_review::LIMITED)?;
-    } else {
-        writeln!(out, "\n  Coverage: Partial")?;
-    }
-    if report.packages().is_some() {
-        writeln!(
-            out,
-            "    {:<26}{}",
-            "Package scope",
-            package_review::PACKAGE_SCOPE
+    if verbose {
+        writeln!(out, "\n  Coverage details")?;
+        if report.packages().is_some() {
+            writeln!(
+                out,
+                "    {:<26}{}",
+                "Package scope",
+                package_review::PACKAGE_SCOPE
+            )?;
+        }
+        let bodies = match report.body_coverage() {
+            BodyCoverage::Empty => "None found".into(),
+            BodyCoverage::Unavailable => "Unavailable".into(),
+            BodyCoverage::Reviewed => {
+                format!("{}/{}", report.bodies_reviewed(), report.skill_count())
+            }
+        };
+        writeln!(out, "    {:<26}{bodies}", "Instruction bodies")?;
+        let matched = report.reviewed_links().len();
+        if matched > 0 {
+            let verb = plural(matched, "matches", "match");
+            writeln!(
+                out,
+                "    {:<26}{matched} {verb} an already reviewed location",
+                "Shared links"
+            )?;
+        }
+        let unverified = report.unverified_links();
+        if unverified > 0 {
+            writeln!(out, "    {:<26}{unverified}", "Unverified links")?;
+        }
+        if !report.gaps().is_empty() {
+            writeln!(out, "    {:<26}{}", "Skipped entries", report.gaps().len())?;
+        }
+        if report.packages().is_none() {
+            writeln!(out, "    {:<26}Not analyzed", "Companion scripts")?;
+        }
+        writeln!(out, "    {:<26}Outside this scan", "Plugin skills")?;
+    } else if !report.reviewed_links().is_empty() {
+        let matched = report.reviewed_links().len();
+        out.line(
+            "  ",
+            &format!(
+                "Shared links: {matched} {} an already reviewed location",
+                plural(matched, "matches", "match")
+            ),
         )?;
     }
-    let bodies = match report.body_coverage() {
-        BodyCoverage::Empty => "None found".into(),
-        BodyCoverage::Unavailable => "Unavailable".into(),
-        BodyCoverage::Reviewed => format!("{}/{}", report.bodies_reviewed(), report.skill_count()),
-    };
-    writeln!(out, "    {:<26}{bodies}", "Instruction bodies")?;
-    let matched = report.reviewed_links().len();
-    let unverified = report.unverified_links();
-    if matched > 0 {
-        let verb = plural(matched, "matches", "match");
-        writeln!(
-            out,
-            "    {:<26}{matched} {verb} an already reviewed location",
-            "Shared links"
-        )?;
-    }
-    if unverified > 0 {
-        writeln!(out, "    {:<26}{unverified}", "Unverified links")?;
-    }
-    if !report.gaps().is_empty() {
-        writeln!(out, "    {:<26}{}", "Skipped entries", report.gaps().len())?;
-    }
-    if report.packages().is_none() {
-        writeln!(out, "    {:<26}Not analyzed", "Companion scripts")?;
-    }
-    writeln!(out, "    {:<26}Outside this scan", "Plugin skills")?;
     for gap in report.gaps() {
         let path = gap.source().map_or_else(
             || "Project".into(),
             |source| location(inventory, source, gap.relative_path()),
         );
         if gap.reason == SkipReason::Input(InputIssue::Link) {
-            wrapped(
-                out,
-                "    ",
-                &format!("{path} · Unverified link · no supported match"),
-            )?;
+            if verbose {
+                wrapped(
+                    out,
+                    "    ",
+                    &format!("{path} · Unverified link · no supported match"),
+                )?;
+            } else {
+                writeln!(out)?;
+                out.tinted(
+                    Tone::Warning,
+                    "  ",
+                    "Warning: Unverified link · no supported match",
+                )?;
+                out.line("    ", &path)?;
+            }
         } else {
-            wrapped(out, "    ", &format!("{path} · {}", gap.reason))?;
+            out.tinted(Tone::Warning, "    ", &format!("{path} · {}", gap.reason))?;
         }
     }
     if verbose {

@@ -1,7 +1,7 @@
-ZORKI | Local environment
-  User + current project
+Zorki · Local environment · User + current project
+  Coverage: Complete · Discovery only
   0 assistant configuration files · 13 skills · 0 MCP servers
 
-  zorki list              Show discovered sources and Skills
-  zorki review            Review Skill instructions
-  zorki inspect DIR       Inspect one local Skill before installation
+  zorki list          Show discovered sources and Skills
+  zorki review        Review Skill instructions
+  zorki inspect DIR   Inspect one local Skill before installation

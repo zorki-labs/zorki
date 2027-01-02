@@ -4,7 +4,7 @@ mod package_changes;
 use std::io::{self, Write};
 
 use zorki_core::coverage::InspectionReason as Reason;
-use zorki_core::coverage::{InspectionTarget, Problem};
+use zorki_core::coverage::{Coverage, InspectionTarget, Problem};
 use zorki_core::environment::{
     Area, Baseline, Change, Changes, FindingDelta, FindingTarget, Gap, LocationState, McpChange,
     McpSetting, McpState, SkillChange, SkillField,
@@ -16,6 +16,7 @@ use zorki_core::mcp::{ChangeKind, Server};
 use zorki_core::rules::{RULESET, rule};
 
 use super::inventory::{origin_text, safe_text, scope_name, wrapped};
+use super::layout::Tone;
 use super::{enabled_label, rule_label, transport_label};
 
 pub(crate) fn scope_label(user_only: bool) -> &'static str {
@@ -37,12 +38,13 @@ pub(crate) fn render_changes(
     if let Some(packages) = &report.packages() {
         return package_changes::render(out, scope, baseline, report, packages, labels, verbose);
     }
-    out.heading(format_args!("ZORKI | Environment changes"))?;
+    out.heading(format_args!("Zorki · Environment changes · {scope}"))?;
+    coverage_summary(out, report, false)?;
     wrapped(
         out,
         "  ",
         &format!(
-            "{scope} · {} added · {} modified · {} removed · {} unknown",
+            "Changes · {} added · {} modified · {} removed · {} unknown",
             report.count(Change::Added),
             report.count(Change::Modified),
             report.count(Change::Removed),
@@ -56,7 +58,7 @@ pub(crate) fn render_changes(
     )?;
     render_finding_summary(out, report)?;
     if out.quiet() {
-        return coverage_summary(out, report, false);
+        return render_mcp_summary(out, report);
     }
     if report.partial() {
         render_comparison_gaps(out, report, labels)?;
@@ -68,10 +70,11 @@ pub(crate) fn render_changes(
         writeln!(out, "\n  No changes in the supported evidence.")?;
     }
 
+    render_finding_changes(out, report, labels, verbose)?;
     for change in report.skills() {
         render_skill(out, change, labels, verbose)?;
     }
-    render_shared_changes(out, report, labels, verbose)?;
+    render_mcp_changes(out, report, verbose)?;
     if verbose {
         render_baseline(out, baseline, report, labels)?;
     }
@@ -82,18 +85,20 @@ pub(crate) fn render_changes(
 }
 
 fn coverage_summary(out: &mut Text<'_>, report: &Changes<'_>, limited: bool) -> io::Result<()> {
-    let coverage = if report.partial() {
-        "Partial"
+    if report.partial() {
+        let gaps = report.gaps().len();
+        let detail = (gaps > 0).then(|| {
+            format!(
+                "{gaps} coverage {}",
+                super::inventory::plural(gaps, "gap", "gaps")
+            )
+        });
+        out.coverage(Coverage::Partial, detail.as_deref())
     } else if limited {
-        "Limited"
+        out.coverage(Coverage::Limited, Some("Possible code was not compared"))
     } else {
-        "Complete"
-    };
-    writeln!(
-        out,
-        "  Coverage: {coverage} · {} coverage gaps",
-        report.gaps().len()
-    )
+        out.coverage(Coverage::Complete, None)
+    }
 }
 
 fn render_finding_summary(out: &mut Text<'_>, report: &Changes<'_>) -> io::Result<()> {
@@ -145,15 +150,30 @@ fn render_comparison_gaps(
     Ok(())
 }
 
-fn render_shared_changes(
+fn render_mcp_summary(out: &mut Text<'_>, report: &Changes<'_>) -> io::Result<()> {
+    let [added, modified, removed, unknown] =
+        package_changes::tally(report.mcp().iter().map(|item| item.change));
+    out.line(
+        "  ",
+        &format!(
+            "MCP · {added} added · {modified} modified · {removed} removed · {unknown} unknown"
+        ),
+    )
+}
+
+fn render_mcp_changes(out: &mut Text<'_>, report: &Changes<'_>, verbose: bool) -> io::Result<()> {
+    for change in report.mcp() {
+        render_mcp(out, change, verbose)?;
+    }
+    Ok(())
+}
+
+fn render_finding_changes(
     out: &mut Text<'_>,
     report: &Changes<'_>,
     labels: SkillLocationLabels<'_>,
     verbose: bool,
 ) -> io::Result<()> {
-    for change in report.mcp() {
-        render_mcp(out, change, verbose)?;
-    }
     for change in report.new_findings() {
         render_finding(out, "NEW", change, labels, verbose)?;
     }
@@ -249,7 +269,6 @@ pub(crate) fn render_gaps(
     gaps: &[Gap],
     labels: SkillLocationLabels<'_>,
 ) -> io::Result<()> {
-    writeln!(out, "  Coverage: Partial")?;
     for gap in gaps {
         let label = match &gap.area {
             Area::Project => "Project root".into(),
@@ -279,7 +298,7 @@ pub(crate) fn render_gaps(
             }
             (_, reason) => reason.to_string(),
         };
-        wrapped(out, "    ", &format!("{label} · {reason}"))?;
+        out.tinted(Tone::Warning, "    ", &format!("{label} · {reason}"))?;
     }
     Ok(())
 }
@@ -298,7 +317,8 @@ fn render_skill(
         out,
         "  ",
         &format!(
-            "{:<8}  Skill  {}",
+            "{} {} · Skill · {}",
+            marker(change.change),
             kind(change.change),
             safe_text(skill.name())
         ),
@@ -348,7 +368,8 @@ fn render_mcp(out: &mut Text<'_>, change: &McpChange<'_>, verbose: bool) -> io::
         out,
         "  ",
         &format!(
-            "{:<8}  MCP    {}",
+            "{} {} · MCP · {}",
+            marker(change.change),
             kind(change.change),
             safe_text(change.name)
         ),
@@ -454,12 +475,18 @@ fn render_finding(
 ) -> io::Result<()> {
     let finding = change.finding;
     let rule = rule(&finding.rule);
+    let symbol = if status == "NEW" { "+" } else { "-" };
+    let tone = if status == "NEW" {
+        Tone::Warning
+    } else {
+        Tone::Observation
+    };
     writeln!(out)?;
-    wrapped(
-        out,
+    out.tinted(
+        tone,
         "  ",
         &format!(
-            "{status}  {}  {}",
+            "{symbol} {status}  {}  {}",
             finding.rule,
             rule.map_or("Instruction observation", |rule| rule.title)
         ),
@@ -481,6 +508,7 @@ fn render_finding(
     if let Some(rule) = rule {
         if status == "NEW" {
             wrapped(out, "    ", rule.recommendation)?;
+            out.help(rule.id.as_str())?;
         }
         if verbose {
             wrapped(out, "    ", &format!("Limit: {}", rule.limitation))?;
@@ -510,6 +538,15 @@ fn kind(change: Change) -> &'static str {
         Change::Modified => "MODIFIED",
         Change::Removed => "REMOVED",
         Change::Unknown => "UNKNOWN",
+    }
+}
+
+fn marker(change: Change) -> &'static str {
+    match change {
+        Change::Added => "+",
+        Change::Modified => "~",
+        Change::Removed => "-",
+        Change::Unknown => "?",
     }
 }
 

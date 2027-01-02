@@ -140,9 +140,9 @@ fn mcp_changes_reuse_tool_membership_and_distinguish_absent_and_empty_filters() 
     fs::write(f.codex.join("config.toml"), after).unwrap();
     let output = report(f.run(&["changes", "--verbose"]));
     assert!(output.contains("0 added · 1 modified · 0 removed"));
-    assert!(output.contains("MODIFIED  MCP    tracker"));
+    assert!(output.contains("~ MODIFIED · MCP · tracker"));
     assert!(output.contains("Tool issues.update · no explicit rule → allow-listed"));
-    assert!(!output.contains("MCP    docs"));
+    assert!(!output.contains("MCP · docs"));
     assert!(output.contains("Codex MCP · present → present"));
 
     let present = b"[mcp_servers.tracker]\ncommand = 'SYNTHETIC_IGNORED'\n";
@@ -264,14 +264,14 @@ fn an_unavailable_override_does_not_confirm_removals() {
     assert_eq!(partial.status.code(), Some(1));
     let text = String::from_utf8(partial.stdout).unwrap();
     assert!(text.contains("Coverage: Partial"));
-    assert!(text.contains("UNKNOWN   Skill  lint-basics"), "{text}");
+    assert!(text.contains("? UNKNOWN · Skill · lint-basics"), "{text}");
     assert!(text.contains("Codex MCP · present → unknown"));
     assert!(!text.contains(f.codex.to_str().unwrap()));
 
     fs::create_dir(&f.codex).unwrap();
     let covered = report(f.run(&["changes", "--user-only", "--verbose"]));
     assert!(
-        covered.contains("REMOVED   Skill  lint-basics"),
+        covered.contains("- REMOVED · Skill · lint-basics"),
         "{covered}"
     );
     assert!(covered.contains("Codex MCP · present → absent"));
@@ -707,7 +707,7 @@ fn invalid_mcp_keeps_the_other_source_changes_and_withholds_removal() {
     assert_eq!(output.status.code(), Some(1));
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("0 modified · 1 removed · 1 unknown"));
-    assert!(text.contains("UNKNOWN   MCP    tracker"));
-    assert!(text.contains("REMOVED   MCP    regular"));
+    assert!(text.contains("? UNKNOWN · MCP · tracker"));
+    assert!(text.contains("- REMOVED · MCP · regular"));
     assert!(!text.contains("SYNTHETIC_CONFIG_PARSE"));
 }

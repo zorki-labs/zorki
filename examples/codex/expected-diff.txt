@@ -1,4 +1,5 @@
-ZORKI | configuration diff
+Zorki · Configuration diff
+  Coverage: Declared settings · 0 coverage warnings
 
 Sources
   Before "before.toml" | Codex mcp_servers (2 servers)
@@ -16,5 +17,6 @@ Changes (1)
       Before "before.toml" | mcp_servers.tracker.enabled_tools = ["issues.read"]
       After "after.toml" | mcp_servers.tracker.enabled_tools = ["issues.read", "issues.update"]
 
-Scope: declared settings from one layer per file. Tool availability, account permissions, and tool calls remain unverified.
+Scope: declared settings from one layer per file. Tool availability, account
+permissions, and tool calls remain unverified.
 What to check: confirm the change was intentional in the cited settings.

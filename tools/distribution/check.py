@@ -38,7 +38,8 @@ def inspect_example(run, version):
     require(b"CAP-001" in run("explain", "CAP-001"), "Capability help is unavailable.")
 
     demo = run("demo")
-    require(demo.startswith(b"ZORKI | Built-in Skill demo\n"), "Unexpected embedded Skill demo.")
+    headings = ("Zorki · Built-in Skill demo\n".encode(), b"ZORKI | Built-in Skill demo\n")
+    require(demo.startswith(headings), "Unexpected embedded Skill demo.")
     plain = run("inspect", SAMPLE, CONSENT)
     for marker in (
         b"report-format", b"0 security findings", b"CAP-001", b"scripts/format.py:2",

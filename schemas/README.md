@@ -21,6 +21,11 @@ document and its process status. Reject an empty stream, invalid JSON,
 unknown schema version or inconsistent coverage. In particular, exit 1 can
 carry useful partial evidence or indicate that no report is available.
 
+On nonempty `CI`, the producer encodes a literal `##[` inside a JSON string
+as `#\u0023[`. This is the only difference in serialization for the same
+report and preserves the decoded value. The escape prevents legacy GitHub
+workflow commands from being read out of a CI log.
+
 ## Validate and consume
 
 The [closed JSON Schema](inspect-v1.schema.json) uses Draft

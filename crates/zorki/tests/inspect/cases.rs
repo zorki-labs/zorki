@@ -194,7 +194,7 @@ fn inspect_reports_capabilities_and_findings_independently() {
     fixture.write("SKILL.md", MANIFEST);
     fixture.write("scripts/format.py", NEUTRAL);
     let neutral = report(fixture.run(&[]));
-    assert!(neutral.contains("1 script inspected · 0 security findings"));
+    assert!(neutral.contains("1 script inspected\n  0 security findings"));
     assert!(neutral.contains("No supported operations recognized"));
 
     fixture.write("scripts/format.py", NETWORK);
@@ -213,10 +213,10 @@ fn inspect_reports_capabilities_and_findings_independently() {
         "1 security finding",
         "SKL-002",
         "Instruction   SKILL.md:6",
-        "CAP-001  Network access",
+        "review[CAP-001] Network access",
         "Code          scripts/format.py:2",
         "Instructions  SKILL.md:6",
-        "CAP-002  Program execution",
+        "observation[CAP-002] Program execution",
         "Example       SKILL.md:9",
         "scripts/format.py · Inspected",
     ] {
@@ -282,7 +282,7 @@ fn inspect_and_review_report_the_same_partial_package_with_command_specific_stat
         );
         for text in [&inspected, &discovered] {
             assert!(text.contains("Coverage: Partial"));
-            assert!(text.contains("CAP-001  Network access"));
+            assert!(text.contains("review[CAP-001] Network access"));
             assert!(text.contains("Code          scripts/format.py:2"));
             assert!(text.contains("Instructions  SKILL.md:6"));
             assert!(text.contains("Example       SKILL.md:8"));
@@ -637,7 +637,7 @@ fn ambiguous_candidates_are_named_separately_from_observed_code() {
     );
     let output = report(fixture.run(&[]));
     for text in [
-        "CAP-001  Network access",
+        "candidate[CAP-001] Network access",
         "Candidate     scripts/get.py:5",
         "Ambiguous · A tracked name may have been reassigned",
         "Coverage: Complete",
@@ -783,7 +783,7 @@ fn inspect_honors_search_permissions_without_listing_ancestors() {
 
     assert!(failure(cannot_list).contains("Selected package directory · Could not read the entry"));
     let output = report(can_search);
-    assert!(output.contains("CAP-001  Network access"));
+    assert!(output.contains("review[CAP-001] Network access"));
     assert!(output.contains("scripts/format.py:2"));
     assert!(output.contains("Coverage: Complete"));
     assert!(

@@ -321,6 +321,16 @@ runner with no job secrets. See the [pilot setup](examples/gitlab-ci/README.md).
   Metadata and a sequential walk cannot establish a stable filesystem
   point in time. State files and backups permit guesses about known contents.
 
+## Terminal and CI streams
+
+Reports use stdout. Errors and optional phase diagnostics use stderr without
+paths, names or raw parser messages. Interactive progress is transient and
+shares only phase names and counts. JSON and CI runs suppress progress,
+styling and timings. In CI, text and JSON serialization neutralize supported
+runner command markers in input-derived output. Keep direct reports private
+when they contain local display paths. The GitLab adapter emits only
+aggregate results. [CI guide](docs/ci.md)
+
 ## Supported versions
 
 Security fixes go into the [latest release](https://github.com/zorki-labs/zorki/releases/latest).

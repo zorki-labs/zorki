@@ -13,7 +13,7 @@ Options:
           Allow local identifiers in redirected output or CI
 
       --quiet
-          Show counts and coverage on human reports. Conflicts with verbosity
+          Summarize reports. Excludes snapshot, explain, JSON and -v
 
       --color <COLOR>
           Set color for human output outside CI

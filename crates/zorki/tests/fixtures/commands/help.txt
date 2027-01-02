@@ -6,7 +6,7 @@ Without a command, show a local environment summary.
 
 Local environment
   list       Show assistant configurations, Skills and MCP declarations
-  review     Review installed Skill instructions and optional scripts
+  review     Review discovered Skill instructions and optional scripts
   snapshot   Save, replace or delete a local environment baseline
   changes    Compare the current environment with its saved baseline
 

@@ -53,14 +53,17 @@ class Zorki < Formula
     cli = bin/"zorki"
     assert_equal "zorki #{version}", Utils.safe_popen_read(cli, "--version").strip
     demo = Utils.safe_popen_read(cli, "demo")
-    assert_match "ZORKI | Built-in Skill demo", demo
+    # Release assembly can use an earlier main commit as the source.
+    assert_match(/\A(?:Zorki · Built-in Skill demo|ZORKI \| Built-in Skill demo)\n/, demo)
     assert_match "CAP-001", demo
     assert_match "scripts/format.py:2", demo
+    assert_match "No matching direct instruction detected", demo
     assert_match "Coverage: Complete", demo
     example = (pkgshare/"example/report-format").realpath
     report = Utils.safe_popen_read(cli, "inspect", example, "--allow-redirected-output")
     assert_match "CAP-001", report
     assert_match "scripts/format.py:2", report
+    assert_match "No matching direct instruction detected", report
     assert_match "Coverage: Complete", report
   end
 

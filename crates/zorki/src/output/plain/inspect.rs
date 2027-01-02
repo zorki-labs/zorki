@@ -9,42 +9,39 @@ use zorki_core::skill_package::{ANALYZER, OutsideCode, OutsideKind, PackageFiles
 use zorki_core::skill_review::Inspection;
 
 use super::inventory::{plural, safe_text, wrapped};
+use super::layout::Tone;
 use super::package_review::{
-    LIMITED, capability_check, reference, render_coverage_counts, render_script, render_sources,
+    capability_check, reference, render_action_counts, render_capability_header,
+    render_coverage_counts, render_script, render_sources,
 };
-use super::review::capability_label;
 
 pub(crate) fn render_skill_demo(out: &mut Text<'_>, inspection: &Inspection) -> io::Result<()> {
-    let review = inspection.review();
-    let findings = review.findings().len();
-    out.heading(format_args!("ZORKI | Built-in Skill demo"))?;
+    out.heading(format_args!("Zorki · Built-in Skill demo"))?;
+    render_summary(out, inspection)?;
     if out.quiet() {
-        return quiet(out, inspection);
+        return render_coverage_counts(out, inspection.summary());
     }
-    wrapped(
-        out,
+    out.line(
         "  ",
         &format!(
             "{} promises to format a report locally.",
             safe_text(inspection.name())
         ),
     )?;
+    render_findings(out, inspection, false)?;
     render_capabilities(out, inspection)?;
-    writeln!(out, "\n  Coverage: {}", coverage_label(review.coverage()))?;
-    writeln!(
-        out,
-        "  {findings} security {}",
-        plural(findings, "finding", "findings")
+    writeln!(out)?;
+    out.tinted(
+        Tone::Metadata,
+        "  ",
+        "Static inspection only. The sample script was never run.",
     )?;
-    writeln!(
-        out,
-        "\n  Static inspection only. The sample script was never run."
+    out.tinted(
+        Tone::Metadata,
+        "  ",
+        "Intent and data transfer remain unknown. Skill safety is unverified.",
     )?;
-    writeln!(
-        out,
-        "  Intent and data transfer remain unknown. Skill safety is unverified."
-    )?;
-    writeln!(out, "  Try your own Skill with zorki inspect path/to/skill")
+    out.line("  ", "Try your own Skill with zorki inspect path/to/skill")
 }
 
 pub(crate) fn render_inspect(
@@ -54,62 +51,28 @@ pub(crate) fn render_inspect(
 ) -> io::Result<()> {
     let review = inspection.review();
     let summary = inspection.summary();
-    let bodies = review.bodies_reviewed();
-    let scripts = summary.inspected;
-    let findings = review.findings().len();
-    out.heading(format_args!("ZORKI | Inspect"))?;
+    out.heading(format_args!(
+        "Zorki · Inspect · {}",
+        safe_text(inspection.name())
+    ))?;
+    render_summary(out, inspection)?;
     if out.quiet() {
-        return quiet(out, inspection);
+        let warnings = inspection.metadata().len() + review.gaps().len();
+        if warnings > 0 {
+            out.line("  ", &format!("{warnings} input warnings"))?;
+        }
+        return render_coverage_counts(out, summary);
     }
-    wrapped(
-        out,
-        "  ",
-        &format!(
-            "{} · {bodies} {} reviewed · {scripts} {} inspected · {findings} security {}",
-            safe_text(inspection.name()),
-            plural(bodies, "body", "bodies"),
-            plural(scripts, "script", "scripts"),
-            plural(findings, "finding", "findings"),
-        ),
-    )?;
-    writeln!(
-        out,
-        "  Ruleset {} · Script analyzer {ANALYZER}",
-        review.ruleset()
-    )?;
-
-    for finding in review.findings() {
-        let rule = finding.rule();
-        writeln!(
-            out,
-            "\n  {}  {} · confidence {}",
-            rule.id, rule.priority, rule.confidence,
+    if verbose {
+        out.tinted(
+            Tone::Metadata,
+            "  ",
+            &format!("Ruleset {} · Script analyzer {ANALYZER}", review.ruleset()),
         )?;
-        if let Evidence::Instruction {
-            line,
-            additional_lines,
-            ..
-        } = &finding.evidence()
-        {
-            reference(
-                out,
-                "Instruction",
-                "SKILL.md",
-                Lines {
-                    first: *line,
-                    additional: *additional_lines,
-                },
-            )?;
-        }
-        wrapped(out, "    ", rule.basis)?;
-        wrapped(out, "    ", rule.recommendation)?;
-        if verbose {
-            wrapped(out, "    ", &format!("Limit: {}", rule.limitation))?;
-        }
     }
-
+    render_findings(out, inspection, verbose)?;
     render_capabilities(out, inspection)?;
-    writeln!(out, "\n  Coverage: {}", coverage_label(review.coverage()))?;
+    writeln!(out, "\n  Input coverage")?;
     if review.body_coverage() == BodyCoverage::Reviewed {
         writeln!(out, "    SKILL.md · Body reviewed")?;
     } else {
@@ -147,47 +110,74 @@ pub(crate) fn render_inspect(
     if let Some(outside) = package.outside() {
         render_outside(out, outside, verbose)?;
     }
-    if verbose {
-        writeln!(out)?;
-        wrapped(
-            out,
-            "  ",
-            "Scope · SKILL.md and direct Python and shell files under scripts/. Elsewhere in the package, only names of possible code are listed.",
-        )?;
-    }
     writeln!(out)?;
-    wrapped(
-        out,
+    out.tinted(Tone::Metadata, "  ", "Scope: SKILL.md and direct Python and shell files under scripts/. Other possible code is listed by name.")?;
+    out.tinted(
+        Tone::Metadata,
         "  ",
         "Static observations for manual review. Execution and data transfer remain unknown.",
     )
 }
 
-fn quiet(out: &mut Text<'_>, inspection: &Inspection) -> io::Result<()> {
+fn render_summary(out: &mut Text<'_>, inspection: &Inspection) -> io::Result<()> {
     let report = inspection.review();
     let summary = inspection.summary();
-    out.line(
-        "  ",
-        &format!("Coverage: {}", coverage_label(report.coverage())),
-    )?;
-    out.line(
-        "  ",
-        &format!(
-            "{} bodies reviewed · {} scripts inspected",
-            report.bodies_reviewed(),
-            summary.inspected
-        ),
-    )?;
+    let detail =
+        (report.coverage() == Coverage::Limited).then_some("Possible code was not analyzed");
+    out.coverage(report.coverage(), detail)?;
+    let bodies = report.bodies_reviewed();
     out.line(
         "  ",
         &format!(
-            "{} security findings · {} code capabilities to review · {} ambiguous candidates",
-            report.findings().len(),
-            summary.observed_pairs(),
-            summary.ambiguous_pairs()
+            "1 instruction file selected · {bodies} {} reviewed · {} {} inspected",
+            plural(bodies, "body", "bodies"),
+            summary.inspected,
+            plural(summary.inspected, "script", "scripts")
         ),
     )?;
-    render_coverage_counts(out, summary)
+    render_action_counts(out, report.findings().len(), Some(summary))
+}
+
+fn render_findings(out: &mut Text<'_>, inspection: &Inspection, verbose: bool) -> io::Result<()> {
+    for finding in inspection.review().findings() {
+        let rule = finding.rule();
+        out.finding(
+            rule.id.as_str(),
+            format_args!("{}", rule.title),
+            rule.priority,
+        )?;
+        out.tinted(
+            Tone::Metadata,
+            "    ",
+            &format!(
+                "{} priority · confidence {}",
+                rule.priority, rule.confidence
+            ),
+        )?;
+        if let Evidence::Instruction {
+            line,
+            additional_lines,
+            ..
+        } = &finding.evidence()
+        {
+            reference(
+                out,
+                "Instruction",
+                "SKILL.md",
+                Lines {
+                    first: *line,
+                    additional: *additional_lines,
+                },
+            )?;
+        }
+        wrapped(out, "    ", rule.basis)?;
+        wrapped(out, "    ", rule.recommendation)?;
+        out.help(rule.id.as_str())?;
+        if verbose {
+            wrapped(out, "    ", &format!("Limit: {}", rule.limitation))?;
+        }
+    }
+    Ok(())
 }
 
 fn render_capabilities(out: &mut Text<'_>, inspection: &Inspection) -> io::Result<()> {
@@ -200,24 +190,12 @@ fn render_capabilities(out: &mut Text<'_>, inspection: &Inspection) -> io::Resul
     }
     for sources in sources {
         let capability = sources.capability;
-        writeln!(
-            out,
-            "\n  {}  {}",
-            capability.id(),
-            capability_label(capability)
-        )?;
+        render_capability_header(out, &sources, None)?;
         render_sources(out, &sources)?;
         wrapped(out, "    ", capability_check(capability))?;
+        out.help(capability.id())?;
     }
     Ok(())
-}
-
-fn coverage_label(coverage: Coverage) -> &'static str {
-    match coverage {
-        Coverage::Complete => "Complete",
-        Coverage::Limited => LIMITED,
-        Coverage::Partial => "Partial",
-    }
 }
 
 /// Names shown before a default report refers to `--verbose`.

@@ -11,8 +11,8 @@ use zorki_core::skill_package::PackageReport;
 use super::super::package_review::PACKAGE_SCOPE;
 use super::super::review::capability_label;
 use super::{
-    SkillLocationLabels, package_path, render_baseline, render_comparison_gaps,
-    render_finding_summary, render_shared_changes, safe_text, wrapped,
+    SkillLocationLabels, coverage_summary, package_path, render_baseline, render_comparison_gaps,
+    render_finding_changes, render_finding_summary, render_mcp_changes, safe_text, wrapped,
 };
 
 pub(super) fn render(
@@ -24,12 +24,12 @@ pub(super) fn render(
     labels: SkillLocationLabels<'_>,
     verbose: bool,
 ) -> io::Result<()> {
-    out.heading(format_args!("ZORKI | Package Changes"))?;
-    writeln!(out, "  {scope}")?;
+    out.heading(format_args!("Zorki · Package changes · {scope}"))?;
+    coverage_summary(out, report, packages.limited())?;
     render_summary(out, packages)?;
     render_finding_summary(out, report)?;
     if out.quiet() {
-        return super::coverage_summary(out, report, packages.limited());
+        return super::render_mcp_summary(out, report);
     }
     if report.partial() {
         render_comparison_gaps(out, report, labels)?;
@@ -40,7 +40,6 @@ pub(super) fn render(
             )?;
         }
     } else if packages.limited() {
-        writeln!(out, "  Coverage: Limited · Possible code was not compared")?;
         let (before, now) = packages.unread_code();
         if before {
             writeln!(
@@ -54,8 +53,6 @@ pub(super) fn render(
                 "  To list current files, run review --packages with the same scope."
             )?;
         }
-    } else {
-        writeln!(out, "  Coverage: Complete")?;
     }
     writeln!(out, "  Package scope: {PACKAGE_SCOPE}")?;
     if !packages.code_comparable() {
@@ -78,6 +75,7 @@ pub(super) fn render(
     {
         writeln!(out, "\n  No changes in the supported evidence.")?;
     }
+    render_finding_changes(out, report, labels, verbose)?;
     for package in packages.skills() {
         render_skill(
             out,
@@ -87,7 +85,7 @@ pub(super) fn render(
             verbose,
         )?;
     }
-    render_shared_changes(out, report, labels, verbose)?;
+    render_mcp_changes(out, report, verbose)?;
     if verbose {
         render_baseline(out, baseline, report, labels)?;
         let (old, new) = packages.script_versions();
@@ -127,10 +125,7 @@ fn render_summary(out: &mut Text<'_>, packages: &PackageChanges<'_>) -> io::Resu
         ),
     ] {
         let [added, modified, removed, unknown] = counts;
-        writeln!(
-            out,
-            "  {noun} · {added} added · {modified} modified · {removed} removed · {unknown} unknown"
-        )?;
+        out.line("  ", &format!("{noun} · {added} added · {modified} modified · {removed} removed · {unknown} unknown"))?;
     }
     let capabilities = packages
         .skills()
@@ -163,7 +158,7 @@ fn render_summary(out: &mut Text<'_>, packages: &PackageChanges<'_>) -> io::Resu
     Ok(())
 }
 
-fn tally(changes: impl Iterator<Item = Change>) -> [usize; 4] {
+pub(super) fn tally(changes: impl Iterator<Item = Change>) -> [usize; 4] {
     let mut counts = [0; 4];
     for change in changes {
         counts[match change {
@@ -191,7 +186,8 @@ fn render_skill(
         out,
         "  ",
         &format!(
-            "{} · {}",
+            "{} {} · {}",
+            marker(package.change),
             status(Some(package.change)),
             safe_text(skill.name())
         ),
@@ -267,9 +263,15 @@ fn render_current_manifest(out: &mut Text<'_>, current: &PackageReport) -> io::R
 }
 
 fn render_script(out: &mut Text<'_>, file: &ScriptChange<'_>) -> io::Result<()> {
+    let symbol = file.content.map_or("", marker);
+    let prefix = if symbol.is_empty() {
+        "    ".into()
+    } else {
+        format!("    {symbol} ")
+    };
     wrapped(
         out,
-        "    ",
+        &prefix,
         &format!(
             "{} · {}",
             safe_text(file.artifact.relative_path()),

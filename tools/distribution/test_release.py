@@ -436,10 +436,12 @@ class ReleaseTests(unittest.TestCase):
         test = formula.split("  test do\n", 1)[1].split("\n  end", 1)[0]
         self.assertIn('Utils.safe_popen_read(cli, "--version")', test)
         self.assertIn('Utils.safe_popen_read(cli, "demo")', test)
-        self.assertIn('assert_match "ZORKI | Built-in Skill demo", demo', test)
+        self.assertIn(r"\A(?:Zorki · Built-in Skill demo|ZORKI \| Built-in Skill demo)\n", test)
         self.assertIn('(pkgshare/"example/report-format").realpath', test)
         self.assertIn('Utils.safe_popen_read(cli, "inspect", example, "--allow-redirected-output")', test)
-        for marker in ("CAP-001", "scripts/format.py:2", "Coverage: Complete"):
+        for marker in (
+            "CAP-001", "scripts/format.py:2", "No matching direct instruction detected", "Coverage: Complete",
+        ):
             self.assertIn(f'assert_match "{marker}", demo', test)
             self.assertIn(f'assert_match "{marker}", report', test)
 

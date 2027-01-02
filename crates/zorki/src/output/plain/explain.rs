@@ -56,10 +56,11 @@ pub(crate) fn run(id: Option<&str>, console: Console) -> ExitCode {
 }
 
 fn render_rule(out: &mut Text<'_>, rule: &Rule) -> io::Result<()> {
+    out.heading(format_args!("{} · {}", rule.id, rule.title))?;
     writeln!(
         out,
-        "{} · {}\n  Type        Security finding\n  Ruleset     {RULESET}\n  Priority    {}\n  Confidence  {}",
-        rule.id, rule.title, rule.priority, rule.confidence,
+        "  Type        Security finding\n  Ruleset     {RULESET}\n  Priority    {}\n  Confidence  {}",
+        rule.priority, rule.confidence,
     )?;
     section(out, "Basis", rule.basis)?;
     section(out, "What to review", rule.recommendation)?;
@@ -94,11 +95,14 @@ fn render_capability(out: &mut Text<'_>, capability: Capability) -> io::Result<(
             "A static match cannot confirm that a credential exists, was accessed or was disclosed.",
         ),
     };
+    out.heading(format_args!(
+        "{} · {}",
+        capability.id(),
+        capability_label(capability)
+    ))?;
     writeln!(
         out,
-        "{} · {}\n  Type        Capability\n  Ruleset     {RULESET}\n  Scripts     {ANALYZER}",
-        capability.id(),
-        capability_label(capability),
+        "  Type        Capability\n  Ruleset     {RULESET}\n  Scripts     {ANALYZER}"
     )?;
     section(out, "Action", action)?;
     section(out, "Evidence", evidence)?;

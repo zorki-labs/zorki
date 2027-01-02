@@ -25,7 +25,7 @@ const LOCAL_CLAUDE: &[u8] = br#"{
 fn discovery_reports_empty_home_and_distinct_section_states() {
     let temp = TempDir::new();
     let output = report(temp.list().output().unwrap());
-    assert!(output.starts_with("ZORKI | local discovery"));
+    assert!(output.starts_with("Zorki · Local inventory"));
     assert_eq!(output.matches("File not found").count(), 3);
     for path in [
         "~/.codex/config.toml",
@@ -143,10 +143,7 @@ fn discovery_uses_only_custom_codex_home_and_continues_after_bad_inputs() {
             .output()
             .unwrap(),
     );
-    let lines: Vec<_> = output.lines().collect();
-    assert!(lines.windows(2).any(|pair| {
-        pair[0].ends_with("$CODEX_HOME/config.toml") && pair[1].trim() == "File not found"
-    }));
+    assert!(output.contains("$CODEX_HOME/config.toml · File not found"));
     assert!(!output.contains("mcp_servers.shared"));
 }
 
@@ -261,7 +258,7 @@ fn embedded_mcp_demo_marks_its_sources() {
     assert!(result.status.success());
     assert!(result.stderr.is_empty());
     let stdout = String::from_utf8(result.stdout).unwrap();
-    assert!(stdout.starts_with("ZORKI | built-in demo"));
+    assert!(stdout.starts_with("Zorki · Built-in MCP demo"));
     assert!(stdout.contains("mcp_servers.docs [disabled"));
     assert!(stdout.contains("Changes (1)"));
     assert!(stdout.contains("+ \"issues.update\" | added to the allow list"));
@@ -401,7 +398,7 @@ http_headers = { Authorization = "synthetic_header_secret" }
     assert!(result.status.success());
     assert!(result.stderr.is_empty());
     let stdout = String::from_utf8(result.stdout).unwrap();
-    assert!(stdout.starts_with("ZORKI | configuration scan"));
+    assert!(stdout.starts_with("Zorki · Configuration scan"));
     assert!(!stdout.contains("tracker"));
     assert!(!stdout.contains("_secret"));
     assert!(!stdout.contains('\u{1b}'));

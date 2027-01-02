@@ -61,7 +61,7 @@ fn thirteen_bodies_report_capabilities_and_account_for_a_shared_link() {
         fs::remove_file(&link).unwrap();
         symlink(target, &link).unwrap();
         let output = run(true);
-        assert!(output.contains("13 skills · 13 bodies reviewed · 0 findings"));
+        assert!(output.contains("13 skills · 13 bodies reviewed\n  0 security findings"));
         assert!(output.contains("Coverage: Partial"));
         assert!(output.contains("Unverified links          1"));
         assert!(output.contains("docs-fetch · Unverified link"));
@@ -191,12 +191,12 @@ fn same_name_three_copies_group_matches_and_leave_unavailable_bodies_unknown() {
         )
     };
     let grouped = run();
-    assert_eq!(grouped.matches("SKL-003").count(), 1);
+    assert_eq!(grouped.matches("finding[SKL-003]").count(), 1);
     assert!(grouped.contains("Body 1\n    User     ~/.agents/skills/lint-basics/SKILL.md\n    Project  .claude/skills/lint-basics/SKILL.md\n    Body 2"));
 
     fs::write(third, b"---\nname: lint-basics\n---\n\xff").unwrap();
     let partial = run();
-    assert!(partial.contains("3 skills · 2 bodies reviewed · 2 findings"));
+    assert!(partial.contains("3 skills · 2 bodies reviewed\n  2 security findings"));
     assert!(partial.contains("Coverage: Partial"));
     assert!(partial.contains(".claude/skills/lint-basics/SKILL.md · unknown"));
     assert!(partial.contains("SKL-003"));
@@ -292,7 +292,7 @@ fn review_scopes_empty_home_alternate_project_and_custom_codex_home() {
             .output()
             .unwrap(),
     );
-    assert!(selected.contains("2 skills · 2 bodies reviewed · 2 findings"));
+    assert!(selected.contains("2 skills · 2 bodies reviewed\n  2 security findings"));
     assert!(selected.contains("~/local-codex/skills/relocated/SKILL.md:5"));
     assert!(selected.contains(".agents/skills/selected/SKILL.md:5"));
     assert!(!selected.contains("/current/"));
@@ -306,7 +306,9 @@ fn review_scopes_empty_home_alternate_project_and_custom_codex_home() {
             .output()
             .unwrap(),
     );
-    assert!(user.contains("User only · 1 skill · 1 body reviewed · 1 finding"));
+    assert!(user.contains(
+        "User only\n  Coverage: Complete\n  1 skill · 1 body reviewed\n  1 security finding"
+    ));
     assert!(user.contains("/relocated/"));
     assert!(!user.contains("/current/"));
 }
@@ -395,7 +397,7 @@ fn compact_and_verbose_reviews_only_render_projected_data() {
         ] {
             assert!(!output.contains(text), "{text}");
         }
-        assert!(output.contains("1 skill · 1 body reviewed · 3 findings"));
+        assert!(output.contains("1 skill · 1 body reviewed\n  3 security findings"));
         assert!(output.contains("HIGH"));
         assert!(output.contains("SKILL.md:5"));
         assert!(output.contains("SKILL.md:6"));
@@ -493,5 +495,5 @@ fn skipped_links_and_unreadable_neighbors_keep_other_findings_and_escape_labels(
         assert!(output.contains("denied/SKILL.md · Could not read the entry"));
     }
     assert!(good.is_file());
-    assert_eq!(output.matches("SKL-002").count(), 1);
+    assert_eq!(output.matches("finding[SKL-002]").count(), 1);
 }

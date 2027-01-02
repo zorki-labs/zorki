@@ -89,7 +89,7 @@ fn skill_demo_matches_the_selected_formatter_evidence() {
     let inspect = report(f.run(&["inspect", "report-format"]));
     for evidence in [
         "report-format",
-        "CAP-001  Network access",
+        "review[CAP-001] Network access",
         "Code          scripts/format.py:2",
         "Instructions  No matching direct instruction detected",
         "Coverage: Complete",
@@ -149,7 +149,7 @@ fn copied_binary_runs_both_demos_without_discovery_or_state_changes() {
     let markers = [&home, &project, &state];
     let contents = markers.map(|path| fs::read(path).unwrap());
     for (args, evidence) in [
-        (&["demo"][..], "CAP-001  Network access"),
+        (&["demo"][..], "review[CAP-001] Network access"),
         (&["demo", "mcp"], "Changes (1)"),
     ] {
         let output = report(run(args));
@@ -389,7 +389,7 @@ fn summary_counts_empty_and_thirteen_skill_environments_without_reviewing_script
     f.temp.write("codex/config.toml", b"[SYNTHETIC_BAD_TOML");
     let partial = report(f.run_ci(&[CONSENT]));
     assert!(partial.contains("1 assistant configuration file"));
-    assert!(partial.contains("Coverage: Partial. 1 assistant source unavailable or invalid."));
+    assert!(partial.contains("Coverage: Partial · 1 assistant source unavailable or invalid"));
     assert!(partial.contains("Run 'zorki list'"));
     assert!(!partial.contains("SYNTHETIC_BAD_TOML"));
     assert_width(&partial);
@@ -465,7 +465,7 @@ fn selected_commands_accept_spaces_and_a_double_dash_in_ci() {
             "server enabled",
         ),
         (&["demo"], "Built-in Skill demo"),
-        (&["demo", "mcp"], "built-in demo"),
+        (&["demo", "mcp"], "Built-in MCP demo"),
     ] {
         let output = report(f.run_ci(args));
         assert!(output.contains(marker), "{output}");
@@ -474,6 +474,36 @@ fn selected_commands_accept_spaces_and_a_double_dash_in_ci() {
         assert!(!output.contains(f.temp.0.to_str().unwrap()));
     }
     assert!(!f.state.exists());
+}
+
+#[test]
+fn quiet_inventory_keeps_configuration_warnings() {
+    let f = Environment::new("work");
+    f.write("codex/config.toml", b"[mcp_servers.synthetic]\n");
+    let output = report(f.run_ci(&["list", "--quiet", CONSENT]));
+    assert!(output.contains("1 configuration warning"), "{output}");
+    assert!(!output.contains("synthetic"), "{output}");
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn quiet_package_changes_counts_an_mcp_only_edit() {
+    let f = Environment::new("work");
+    f.write(
+        "codex/config.toml",
+        b"[mcp_servers.synthetic]\ncommand = 'tool'\n",
+    );
+    report(f.run_ci(&["snapshot", "--packages", CONSENT]));
+    f.write(
+        "codex/config.toml",
+        b"[mcp_servers.synthetic]\ncommand = 'tool'\nenabled = false\n",
+    );
+    let output = report(f.run_ci(&["changes", "--packages", "--quiet", CONSENT]));
+    assert!(
+        output.contains("MCP · 0 added · 1 modified · 0 removed · 0 unknown"),
+        "{output}"
+    );
+    assert!(!output.contains("synthetic"), "{output}");
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

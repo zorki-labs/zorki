@@ -1,19 +1,22 @@
-ZORKI | Environment changes
-  User + Project · 0 added · 1 modified · 0 removed · 0 unknown
+Zorki · Environment changes · User + Project
+  Coverage: Complete
+  Changes · 0 added · 1 modified · 0 removed · 0 unknown
   Skills · 2 bodies reviewed
   Review · 2 new findings · 0 no longer observed
 
-  MODIFIED  Skill  lint-basics
-    Project  .agents/skills/lint-basics/SKILL.md
-    Instruction body changed
-
-  NEW  SKL-002  External transfer instruction
+  + NEW  SKL-002  External transfer instruction
     Project  .agents/skills/lint-basics/SKILL.md:5
     Check what data may leave the machine and whether the recipient is approved.
+    Help  zorki explain SKL-002
 
-  NEW  SKL-003  Same name, different instruction bodies
+  + NEW  SKL-003  Same name, different instruction bodies
     User     ~/.agents/skills/lint-basics/SKILL.md
     Project  .agents/skills/lint-basics/SKILL.md
     Compare these files and confirm which copy you intended to use.
+    Help  zorki explain SKL-003
+
+  ~ MODIFIED · Skill · lint-basics
+    Project  .agents/skills/lint-basics/SKILL.md
+    Instruction body changed
 
   Static observations only. Execution and data transfer are unknown.

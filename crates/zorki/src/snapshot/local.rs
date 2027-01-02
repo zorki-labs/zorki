@@ -4,6 +4,7 @@ use std::path::{self, Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use zorki_core::coverage::Coverage;
 use zorki_core::environment::{Baseline, BaselineProfile, BaselineSession, Salt, ScopeKey};
 
 use super::Action;
@@ -148,6 +149,7 @@ fn save(selection: &Selection, replace: bool, console: Console) -> Result<ExitCo
     let reviewed = observed.bodies_reviewed();
     if !observed.gaps().is_empty() {
         let _ = print_text(console, ExitCode::SUCCESS, None, |out| {
+            out.coverage(Coverage::Partial, None)?;
             render_gaps(
                 out,
                 observed.gaps(),

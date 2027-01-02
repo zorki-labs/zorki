@@ -14,6 +14,7 @@ mod review;
 pub(crate) use review::render_review;
 
 use crate::evidence::terminal_key;
+use layout::Tone;
 
 use zorki_core::mcp::{
     ChangeKind, Format, Report, Server, ServerChanges, Setting, Snapshot, SourceRole, ToolRule,
@@ -24,27 +25,41 @@ pub(crate) fn render(out: &mut Text<'_>, report: &Report, demo: bool) -> io::Res
     let current = report.after();
     let before = report.before();
     let mode = if demo {
-        "built-in demo"
+        "Built-in MCP demo"
     } else if before.is_some() {
-        "configuration diff"
+        "Configuration diff"
     } else {
-        "configuration scan"
+        "Configuration scan"
     };
+    out.heading(format_args!("Zorki · {mode}"))?;
+    let warnings = before
+        .into_iter()
+        .chain([current])
+        .map(|source| source.warnings.len())
+        .sum::<usize>();
+    let coverage = if warnings == 0 {
+        Tone::Observation
+    } else {
+        Tone::Warning
+    };
+    out.tinted(
+        coverage,
+        "  ",
+        &format!(
+            "Coverage: Declared settings · {warnings} coverage {}",
+            inventory::plural(warnings, "warning", "warnings")
+        ),
+    )?;
     if out.quiet() {
-        out.heading(format_args!("ZORKI | {mode}"))?;
-        let warnings = before
-            .into_iter()
-            .chain([current])
-            .map(|source| source.warnings.len())
-            .sum::<usize>();
-        return writeln!(
-            out,
-            "  {} MCP servers · {} changes · {warnings} coverage warnings",
-            current.servers.len(),
-            report.change_count()
+        return out.line(
+            "  ",
+            &format!(
+                "{} MCP servers · {} changes",
+                current.servers.len(),
+                report.change_count()
+            ),
         );
     }
-    out.heading(format_args!("ZORKI | {mode}"))?;
     writeln!(out, "\nSources")?;
     for snapshot in before.into_iter().chain([current]) {
         let section = snapshot.format.server_section();
@@ -95,10 +110,8 @@ pub(crate) fn render(out: &mut Text<'_>, report: &Report, demo: bool) -> io::Res
         render_warnings(out, snapshot)?;
     }
 
-    writeln!(
-        out,
-        "\nScope: declared settings from one layer per file. Tool availability, account permissions, and tool calls remain unverified."
-    )?;
+    writeln!(out)?;
+    out.tinted(Tone::Metadata, "", "Scope: declared settings from one layer per file. Tool availability, account permissions, and tool calls remain unverified.")?;
     if before.is_some() && !report.changes().is_empty() {
         writeln!(
             out,

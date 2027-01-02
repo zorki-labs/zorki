@@ -136,7 +136,7 @@ fn readme_excerpt_matches_the_builtin_skill_demo() {
     let (commands, block) = quick_start.split_once("```text\n").unwrap();
     assert!(commands.contains("```sh\nzorki demo\n```"));
     let (excerpt, _) = block.split_once("\n```").unwrap();
-    assert!(excerpt.starts_with("ZORKI | Built-in Skill demo\n"));
+    assert!(excerpt.starts_with("Zorki · Built-in Skill demo\n"));
     let output = report(super::zorki().args(["demo"]).output().unwrap());
     assert!(output.starts_with(&format!("{excerpt}\n")), "{output}");
 }
@@ -150,7 +150,7 @@ fn inspect_and_network_show_script_evidence_without_a_finding() {
     );
     let network = demo.run("network");
     let (manifest_only, with_scripts) = network.split_once("\nWith script analysis\n\n").unwrap();
-    assert!(manifest_only.contains("Companion scripts         Not analyzed"));
+    assert!(manifest_only.contains("companion scripts not analyzed"));
     assert!(!manifest_only.contains("CAP-001"));
     assert_eq!(
         with_scripts,
@@ -187,7 +187,7 @@ fn mcp_matches_the_file_diff_and_explain_uses_the_built_in_catalog() {
     let (comparison, _) = mcp.split_once("\nUse your own files\n").unwrap();
     assert_eq!(
         comparison
-            .replacen("built-in demo", "configuration diff", 1)
+            .replacen("Built-in MCP demo", "Configuration diff", 1)
             .trim_end(),
         EXPECTED.trim_end()
     );

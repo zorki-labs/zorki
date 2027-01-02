@@ -1,16 +1,17 @@
 use std::io::{self, Write};
 
+use zorki_core::coverage::Coverage;
 use zorki_core::inventory::{
     ConfigurationIssue, InputIssue, Inventory, LockMatch, LockStatus, MetadataIssue, Origin,
     ProjectScope, Scope, Skill, SkillId, SkillLocation, SourceKind,
 };
 
 use super::Text;
+use super::layout::Tone;
 pub(super) use super::layout::safe_text;
 use super::{render_servers, render_warnings};
 
 pub(crate) fn render_summary(out: &mut Text<'_>, inventory: &Inventory) -> io::Result<()> {
-    out.heading(format_args!("ZORKI | Local environment"))?;
     let scope = match inventory.project() {
         ProjectScope::WorkingDirectory => "User + current project",
         ProjectScope::Selected => "User + selected project",
@@ -19,7 +20,8 @@ pub(crate) fn render_summary(out: &mut Text<'_>, inventory: &Inventory) -> io::R
         ProjectScope::Unavailable(_) => "User + current project (unavailable)",
         ProjectScope::NotChecked => "Selected package only",
     };
-    writeln!(out, "  {scope}")?;
+    out.heading(format_args!("Zorki · Local environment · {scope}"))?;
+    inventory_coverage(out, inventory)?;
     render_counts(
         out,
         inventory.configuration_count(),
@@ -29,6 +31,24 @@ pub(crate) fn render_summary(out: &mut Text<'_>, inventory: &Inventory) -> io::R
     if let ProjectScope::Unavailable(issue) = inventory.project() {
         writeln!(out, "  Project: {issue}")?;
     }
+    if inventory.partial_coverage() && !out.quiet() {
+        out.line("  ", "Run 'zorki list' for source warnings.")?;
+    }
+    if out.quiet() {
+        return Ok(());
+    }
+    writeln!(out)?;
+    for line in [
+        "zorki list          Show discovered sources and Skills",
+        "zorki review        Review Skill instructions",
+        "zorki inspect DIR   Inspect one local Skill before installation",
+    ] {
+        out.line("  ", line)?;
+    }
+    Ok(())
+}
+
+fn inventory_coverage(out: &mut Text<'_>, inventory: &Inventory) -> io::Result<()> {
     if inventory.partial_coverage() {
         let configs = inventory
             .assistants()
@@ -37,27 +57,18 @@ pub(crate) fn render_summary(out: &mut Text<'_>, inventory: &Inventory) -> io::R
                 !matches!(candidate.result, Ok(_) | Err(ConfigurationIssue::Missing))
             })
             .count();
-        if configs > 0 {
-            writeln!(
-                out,
-                "  Coverage: Partial. {configs} assistant {} unavailable or invalid.",
-                plural(configs, "source", "sources")
-            )?;
+        let explanation = if configs == 0 {
+            "Skill discovery or origin evidence is incomplete".into()
         } else {
-            writeln!(
-                out,
-                "  Coverage: Partial. Skill discovery or origin evidence is incomplete."
-            )?;
-        }
-        writeln!(out, "  Run 'zorki list' for source warnings.")?;
+            format!(
+                "{configs} assistant {} unavailable or invalid",
+                plural(configs, "source", "sources")
+            )
+        };
+        out.coverage(Coverage::Partial, Some(&explanation))
+    } else {
+        out.coverage(Coverage::Complete, Some("Discovery only"))
     }
-    if out.quiet() {
-        return Ok(());
-    }
-    writeln!(
-        out,
-        "\n  zorki list              Show discovered sources and Skills\n  zorki review            Review Skill instructions\n  zorki inspect DIR       Inspect one local Skill before installation"
-    )
 }
 
 fn render_counts(
@@ -83,10 +94,8 @@ pub(crate) fn render_inventory(
     inventory: &Inventory,
     verbose: bool,
 ) -> io::Result<()> {
-    out.heading(format_args!("ZORKI | local discovery"))?;
     let skills = inventory.skill_count();
     let servers = inventory.server_count();
-    render_counts(out, inventory.configuration_count(), skills, servers)?;
     let scope = match inventory.project() {
         ProjectScope::UserOnly => "User only",
         ProjectScope::WorkingDirectory => "User and current directory (.)",
@@ -95,54 +104,84 @@ pub(crate) fn render_inventory(
         ProjectScope::Unavailable(_) => "User and the requested project (unavailable)",
         ProjectScope::NotChecked => "Selected package only",
     };
-    writeln!(out, "  Scope  {scope}")?;
+    out.heading(format_args!("Zorki · Local inventory"))?;
+    inventory_coverage(out, inventory)?;
+    render_counts(out, inventory.configuration_count(), skills, servers)?;
+    out.tinted(Tone::Metadata, "  ", &format!("Scope: {scope}"))?;
     if let ProjectScope::Unavailable(issue) = inventory.project() {
         writeln!(out, "  Project: {issue}")?;
     }
-    if inventory.partial_coverage() {
-        writeln!(out, "  Coverage  Partial. See source and Skill warnings.")?;
-    }
 
     if out.quiet() {
-        return writeln!(out, "  {} same-name groups", inventory.same_names().len());
+        let warnings = inventory
+            .assistants()
+            .iter()
+            .filter_map(|source| source.result.as_ref().ok())
+            .map(|report| report.after().warnings.len())
+            .sum::<usize>();
+        out.line(
+            "  ",
+            &format!(
+                "{warnings} configuration {} · {} same-name groups",
+                plural(warnings, "warning", "warnings"),
+                inventory.same_names().len()
+            ),
+        )?;
+        return Ok(());
     }
     writeln!(out, "\nAssistant configurations")?;
     for candidate in inventory.assistants() {
-        writeln!(
-            out,
-            "  {} | {}",
-            candidate.format.assistant(),
-            candidate.location
-        )?;
+        let location = format!("{} | {}", candidate.format.assistant(), candidate.location);
         match &candidate.result {
             Ok(report) => {
                 let snapshot = report.after();
                 let section = candidate.format.server_section();
-                if !snapshot.has_server_section {
-                    writeln!(out, "    File found · Section {section} absent")?;
+                let status = if !snapshot.has_server_section {
+                    format!("File found · Section {section} absent")
                 } else if snapshot.servers.is_empty() {
-                    writeln!(out, "    File found · Section {section} is empty")?;
+                    format!("File found · Section {section} is empty")
                 } else {
-                    writeln!(
-                        out,
-                        "    File found · {} MCP {}",
-                        snapshot.servers.len(),
-                        plural(snapshot.servers.len(), "server", "servers")
-                    )?;
+                    let count = snapshot.servers.len();
+                    format!(
+                        "File found · {count} MCP {}",
+                        plural(count, "server", "servers")
+                    )
+                };
+                if verbose {
+                    out.line("  ", &location)?;
+                    out.line("    ", &status)?;
+                } else {
+                    out.line("  ", &format!("{location} · {status}"))?;
                 }
                 if snapshot.servers.is_empty() {
                     render_warnings(out, snapshot)?;
                 }
             }
             Err(error @ (ConfigurationIssue::Invalid(_) | ConfigurationIssue::TooLarge)) => {
-                wrapped(out, "    ", &format!("File found · {error}"))?;
+                out.tinted(
+                    Tone::Warning,
+                    "  ",
+                    &format!("{location} · File found · {error}"),
+                )?;
             }
-            Err(error) => writeln!(out, "    {error}")?,
+            Err(ConfigurationIssue::Missing) if !verbose => {
+                out.line("  ", &format!("{location} · File not found"))?
+            }
+            Err(error) => {
+                out.line("  ", &location)?;
+                out.tinted(Tone::Warning, "    ", &error.to_string())?;
+            }
         }
     }
 
-    writeln!(out, "\nSkills")?;
+    writeln!(out, "\nSkills by source")?;
+    let mut scope = None;
     for location in inventory.inputs().groups() {
+        let source = location.source.scope;
+        if scope != Some(source) {
+            scope = Some(source);
+            out.tinted(Tone::Heading, "  ", scope_name(source))?;
+        }
         render_location(out, location, verbose)?;
     }
 
@@ -166,7 +205,9 @@ pub(crate) fn render_inventory(
         }
     }
 
-    writeln!(out, "\nReview")?;
+    if !inventory.same_names().is_empty() || !matches!(inventory.lock(), LockStatus::NotChecked) {
+        writeln!(out, "\nReview")?;
+    }
     for group in inventory.same_names() {
         let locations = group.location_count();
         wrapped(
@@ -201,18 +242,13 @@ pub(crate) fn render_inventory(
         }
     }
     render_lock(out, inventory.lock())?;
-    writeln!(
-        out,
-        "  Script counts cover regular files directly inside scripts/."
-    )?;
-    writeln!(
-        out,
-        "  Active Skill selection and script execution are unknown."
-    )?;
-    writeln!(
-        out,
-        "  Configuration files do not establish installation or runtime access."
-    )?;
+    for note in [
+        "Script counts cover regular files directly inside scripts/.",
+        "Active Skill selection and script execution are unknown.",
+        "Configuration files do not establish installation or runtime access.",
+    ] {
+        out.tinted(Tone::Metadata, "  ", note)?;
+    }
     if skills == 0 && servers == 0 {
         writeln!(out, "  Inspect a file or open the synthetic demo")?;
         writeln!(out, "    zorki scan ./config.toml")?;
@@ -223,18 +259,14 @@ pub(crate) fn render_inventory(
 
 fn render_location(out: &mut Text<'_>, location: &SkillLocation, verbose: bool) -> io::Result<()> {
     let count = location.skills.len();
-    let title = format!(
-        "{} | {}",
-        scope_name(location.source.scope),
-        safe_text(&location.label)
-    );
+    let title = safe_text(&location.label);
     match location.status {
         Ok(()) => wrapped(
             out,
-            "  ",
+            "    ",
             &format!("{title} · {count} {}", plural(count, "skill", "skills")),
         )?,
-        Err(issue) => wrapped(out, "  ", &format!("{title} · {issue}"))?,
+        Err(issue) => out.tinted(Tone::Metadata, "    ", &format!("{title} · {issue}"))?,
     }
     if location.status.is_ok()
         && matches!(
@@ -255,7 +287,11 @@ fn render_location(out: &mut Text<'_>, location: &SkillLocation, verbose: bool) 
             .relative_path
             .as_deref()
             .map_or_else(String::new, |path| format!(" · {}", safe_text(path)));
-        wrapped(out, "    ", &format!("Warning: {}{path}", notice.issue))?;
+        out.tinted(
+            Tone::Warning,
+            "    ",
+            &format!("Warning: {}{path}", notice.issue),
+        )?;
     }
     Ok(())
 }
@@ -280,7 +316,11 @@ fn render_skill(
             &format!("Path: {}", display_path(location, skill.id())),
         )?;
         if let Some(description) = &skill.description() {
-            wrapped(out, "      ", &format!("Description: {description}"))?;
+            wrapped(
+                out,
+                "      ",
+                &format!("Description: {}", safe_text(description)),
+            )?;
         }
         wrapped(out, "      ", &format!("Origin: {origin}"))?;
         wrapped(
@@ -307,6 +347,7 @@ fn render_skill(
             MetadataIssue::MissingName => "Name missing. Using directory name.".into(),
             MetadataIssue::InvalidName => "Name invalid. Using directory name.".into(),
             MetadataIssue::NameMismatch => "Declared name differs from directory name.".into(),
+            MetadataIssue::MissingDescription if !verbose => continue,
             MetadataIssue::MissingDescription => "Description missing.".into(),
             MetadataIssue::InvalidDescription => "Description has an unsupported value.".into(),
             MetadataIssue::DescriptionOmitted => {

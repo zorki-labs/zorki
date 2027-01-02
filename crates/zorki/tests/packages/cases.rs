@@ -85,19 +85,19 @@ fn same_name_uses_distinct_skill_ids_and_example_only_is_separate() {
     f.script(WORK, "format.py", NETWORK);
     f.script(WORK, "setup.sh", b"npm install sample-package\n");
     let output = report(f.run(&["review", "--packages", "--verbose"]));
-    assert!(output.contains("CAP-001  Network access · report-format\n    Project"));
+    assert!(output.contains("review[CAP-001] Network access · report-format\n    Project"));
     assert!(output.contains("Code          scripts/format.py:2\n    Instructions  No matching direct instruction detected"));
-    assert!(output.contains("CAP-004  Dependency installation · report-format"));
+    assert!(output.contains("review[CAP-004] Dependency installation · report-format"));
     assert!(output.contains("Instructions  Only example evidence recognized"));
     assert!(!output.contains("sample-package"));
 
     let compact = report(f.run(&["review", "--packages"]));
-    assert!(compact.contains("CAP-001  Network access · report-format\n    Project"));
-    assert!(compact.contains("CAP-001  Network access · report-format\n    User"));
+    assert!(compact.contains("review[CAP-001] Network access · report-format\n    Project"));
+    assert!(compact.contains("observation[CAP-001] Network access · report-format\n    User"));
     assert!(compact.contains("Code          No supported scripts inspected"));
 
     let user = report(f.run(&["review", "--packages", "--user-only"]));
-    assert!(user.contains("Scope · User only"));
+    assert!(user.contains("Skill package review · User only"));
     assert!(!user.contains("scripts/format.py"));
     let other = "alternate/.agents/skills/report-format";
     f.manifest(other, MANIFEST);
@@ -249,7 +249,7 @@ fn oversized_inputs_and_shared_read_budget_preserve_manifest_coverage() {
             .unwrap();
     }
     let output = report(f.run(&["review", "--packages"]));
-    assert!(output.contains("Instruction bodies        2/2"));
+    assert!(output.contains("2/2 instruction files reviewed"));
     assert!(output.contains("Coverage: Partial"));
     assert!(output.contains("File exceeds the 1 MiB limit"));
     assert!(output.contains("Inventory byte limit reached"));
@@ -265,7 +265,7 @@ fn script_directory_entries_cannot_starve_manifest_discovery() {
         fs::File::create(script.parent().unwrap().join(i.to_string())).unwrap();
     }
     let output = report(f.run(&["review", "--packages"]));
-    assert!(output.contains("Instruction bodies        2/2"));
+    assert!(output.contains("2/2 instruction files reviewed"));
     assert!(output.contains("Inventory entry limit reached"));
 }
 

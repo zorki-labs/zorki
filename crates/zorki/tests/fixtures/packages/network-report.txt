@@ -1,25 +1,14 @@
-ZORKI | Skill Package Review
-  Scope · User + Project
-  1 skill · 1 body reviewed · 1 script inspected · 0 security findings
-  Ruleset skills-v3 · 4 rules
-  Script analyzer packages-v4
+Zorki · Skill package review · User + Project
+  Coverage: Complete
+  1/1 instruction files reviewed · 1 script inspected
+  0 security findings · 1 code capability to review
 
-  No supported capabilities observed in the reviewed bodies.
-
-  1 code capability to review
-    Network access · 1 skill
-
-  CAP-001  Network access · report-format
+  review[CAP-001] Network access · report-format
     Code          scripts/format.py:2
     Instructions  No matching direct instruction detected
     Check whether this Skill needs a network request.
+    Help  zorki explain CAP-001
 
-  Coverage
-    Package scope             SKILL.md and direct scripts/ entries
-    Instruction bodies        1/1
-    Plugin skills             Outside this scan
-    Scripts inspected         1
-
-  No security rule matches in the reviewed bodies.
-
-  Execution, recipients and data transfer remain unknown.
+  Scope: SKILL.md and direct scripts/ entries · plugin Skills excluded
+  Static observations only. Execution, recipients and data transfer remain
+  unknown.

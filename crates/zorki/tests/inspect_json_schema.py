@@ -24,6 +24,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(REPO / "integrations/ci"))
 from adapter import MAX_STDOUT
 from inspect_v1 import InvalidReport, load_validator, validate_stdout as validate_inspect
+from terminal_ci import check_streams
 
 VALIDATOR = load_validator(REPO / "schemas/inspect-v1.schema.json")
 validate_stdout = partial(validate_inspect, validator=VALIDATOR)
@@ -378,7 +379,8 @@ def check_cli(binary, root, examples_dir):
     # The names and reasons come from synthetic code. Its text stays out of the report.
     optional = (b"try:\n    import requests\nexcept ImportError:\n    requests = None\n"
                 b"requests.get('PRIVATE_URL')\n")
-    ambiguous, _ = report(synthetic_package(root, "ambiguous", scripts={"get.py": optional}), 0)
+    ambiguous_package = synthetic_package(root, "ambiguous", scripts={"get.py": optional})
+    ambiguous, _ = report(ambiguous_package, 0)
     assert ambiguous["coverage"]["status"] == "complete"
     assert ambiguous["summary"]["observed_capabilities"] == 0
     assert ambiguous["capabilities"] == [{
@@ -388,6 +390,12 @@ def check_cli(binary, root, examples_dir):
         ]},
     }]
     assert_rejected_ambiguous_examples(ambiguous)
+    check_streams(
+        binary, root, env, validate_stdout,
+        [(full, 0, "complete"), (combined, 0, "complete"), (unread, 0, "limited"),
+         (unusable, 1, "partial"), (ambiguous_package, 0, "complete")],
+        lambda folder, scripts: synthetic_package(root, folder, scripts=scripts),
+    )
     mixed, _ = report(synthetic_package(root, "mixed", scripts={
         "format.py": NETWORK, "get.py": optional + b"print(f'PRIVATE_{1}')\n",
         "long.py": b"pass;" * 20_000, "date.sh": b"printf `date`\n",
