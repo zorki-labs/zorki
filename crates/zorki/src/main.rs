@@ -57,7 +57,7 @@ fn execute(command: Option<Command>) -> ExitCode {
             let plan = DiscoveryPlan::for_cli(None, false, RequestedEvidence::Inventory);
             let inventory = discovery::collect(&plan);
             print_report(ExitCode::SUCCESS, |out| {
-                plain::render_summary(out, &inventory)
+                plain::render_summary(&mut text(out), &inventory)
             })
         }
         Some(Command::List { scope, detail }) => {
@@ -68,7 +68,7 @@ fn execute(command: Option<Command>) -> ExitCode {
             );
             let inventory = discovery::collect(&plan);
             print_report(ExitCode::SUCCESS, |out| {
-                plain::render_inventory(out, &inventory, detail.verbose)
+                plain::render_inventory(&mut text(out), &inventory, detail.verbose)
             })
         }
         Some(Command::Review {
@@ -79,7 +79,7 @@ fn execute(command: Option<Command>) -> ExitCode {
             let plan = discovery::ReviewPlan::for_cli(scope.project, scope.user_only, packages);
             let (inventory, report) = discovery::review(&plan);
             print_report(ExitCode::SUCCESS, |out| {
-                plain::render_review(out, &inventory, &report, detail.verbose)
+                plain::render_review(&mut text(out), &inventory, &report, detail.verbose)
             })
         }
         Some(Command::Inspect {
@@ -116,7 +116,7 @@ fn execute(command: Option<Command>) -> ExitCode {
         Some(Command::Demo { scenario: None }) => {
             let inspection = demo::skill_report();
             print_report(ExitCode::SUCCESS, |out| {
-                plain::render_skill_demo(out, &inspection)
+                plain::render_skill_demo(&mut text(out), &inspection)
             })
         }
         Some(Command::Demo {
@@ -144,7 +144,9 @@ fn diff_files(before: &Path, after: &Path, format: Option<Format>) -> Result<Rep
 
 fn render_selected(result: Result<Report, String>, demo: bool) -> ExitCode {
     match result {
-        Ok(report) => print_report(ExitCode::SUCCESS, |out| plain::render(out, &report, demo)),
+        Ok(report) => print_report(ExitCode::SUCCESS, |out| {
+            plain::render(&mut text(out), &report, demo)
+        }),
         Err(message) => {
             eprintln!("zorki: {message}");
             ExitCode::FAILURE
@@ -169,9 +171,13 @@ fn inspect_package(directory: &Path, verbose: bool, json: bool) -> ExitCode {
         if json {
             output::json::v1::render_inspect(out, &inspection)
         } else {
-            plain::render_inspect(out, &inspection, verbose)
+            plain::render_inspect(&mut text(out), &inspection, verbose)
         }
     })
+}
+
+fn text(out: &mut dyn Write) -> plain::Text<'_> {
+    plain::Text::new(out, plain::Layout::PLAIN)
 }
 
 fn print_report(

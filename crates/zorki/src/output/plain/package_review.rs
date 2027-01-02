@@ -1,3 +1,4 @@
+use crate::output::plain::Text;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 
@@ -18,7 +19,7 @@ pub(super) const LIMITED: &str = "Limited · Possible code was not analyzed";
 pub(super) const PACKAGE_SCOPE: &str = "SKILL.md and direct scripts/ entries";
 
 pub(super) fn render_coverage_counts(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     summary: &PackageSummary,
 ) -> io::Result<()> {
     for (label, count) in [
@@ -39,7 +40,7 @@ pub(super) fn render_coverage_counts(
 }
 
 pub(super) fn render_observations(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     inventory: &Inventory,
     packages: &PackageReview,
     verbose: bool,
@@ -128,7 +129,7 @@ pub(super) fn render_observations(
 }
 
 pub(super) fn render_sources(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     sources: &CapabilitySources<'_>,
 ) -> io::Result<()> {
     let kind = match sources.code_match() {
@@ -189,7 +190,7 @@ pub(super) fn capability_check(capability: Capability) -> &'static str {
 }
 
 pub(super) fn reference(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     kind: &str,
     path: &str,
     lines: Lines,
@@ -211,7 +212,7 @@ pub(super) fn reference(
 }
 
 pub(super) fn render_coverage(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     inventory: &Inventory,
     packages: &PackageReview,
     verbose: bool,
@@ -264,7 +265,7 @@ pub(super) fn render_coverage(
     Ok(())
 }
 
-pub(super) fn render_script(out: &mut impl Write, indent: &str, file: &Script) -> io::Result<()> {
+pub(super) fn render_script(out: &mut Text<'_>, indent: &str, file: &Script) -> io::Result<()> {
     let description = match &file.outcome {
         ScriptOutcome::Skipped(issue) => issue.to_string(),
         ScriptOutcome::Inspected(result) => match result.problem {

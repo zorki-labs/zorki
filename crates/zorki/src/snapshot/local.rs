@@ -96,7 +96,7 @@ pub(super) fn run(
             let changes = baseline.compare(&current)?;
             let output = print_report(ExitCode::SUCCESS, |out| {
                 render_changes(
-                    out,
+                    &mut crate::text(out),
                     selection.label,
                     &baseline,
                     &changes,
@@ -139,7 +139,7 @@ fn save(selection: &Selection, replace: bool) -> Result<ExitCode, StateError> {
     if !observed.gaps().is_empty() {
         let _ = print_report(ExitCode::SUCCESS, |out| {
             render_gaps(
-                out,
+                &mut crate::text(out),
                 observed.gaps(),
                 selection.plan.discovery().skill_labels(),
             )

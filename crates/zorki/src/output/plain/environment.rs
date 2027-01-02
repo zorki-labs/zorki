@@ -1,3 +1,4 @@
+use crate::output::plain::Text;
 mod package_changes;
 
 use std::io::{self, Write};
@@ -26,7 +27,7 @@ pub(crate) fn scope_label(user_only: bool) -> &'static str {
 }
 
 pub(crate) fn render_changes(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     scope: &str,
     baseline: &Baseline,
     report: &Changes<'_>,
@@ -36,7 +37,7 @@ pub(crate) fn render_changes(
     if let Some(packages) = &report.packages() {
         return package_changes::render(out, scope, baseline, report, packages, labels, verbose);
     }
-    writeln!(out, "ZORKI | Environment changes")?;
+    out.heading(format_args!("ZORKI | Environment changes"))?;
     wrapped(
         out,
         "  ",
@@ -77,7 +78,7 @@ pub(crate) fn render_changes(
     )
 }
 
-fn render_finding_summary(out: &mut impl Write, report: &Changes<'_>) -> io::Result<()> {
+fn render_finding_summary(out: &mut Text<'_>, report: &Changes<'_>) -> io::Result<()> {
     if report.findings_comparable() {
         writeln!(
             out,
@@ -94,7 +95,7 @@ fn render_finding_summary(out: &mut impl Write, report: &Changes<'_>) -> io::Res
 }
 
 fn render_comparison_gaps(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     report: &Changes<'_>,
     labels: SkillLocationLabels<'_>,
 ) -> io::Result<()> {
@@ -127,7 +128,7 @@ fn render_comparison_gaps(
 }
 
 fn render_shared_changes(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     report: &Changes<'_>,
     labels: SkillLocationLabels<'_>,
     verbose: bool,
@@ -145,7 +146,7 @@ fn render_shared_changes(
 }
 
 fn render_baseline(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     baseline: &Baseline,
     report: &Changes<'_>,
     labels: SkillLocationLabels<'_>,
@@ -226,7 +227,7 @@ fn render_baseline(
 }
 
 pub(crate) fn render_gaps(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     gaps: &[Gap],
     labels: SkillLocationLabels<'_>,
 ) -> io::Result<()> {
@@ -266,7 +267,7 @@ pub(crate) fn render_gaps(
 }
 
 fn render_skill(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     change: &SkillChange<'_>,
     labels: SkillLocationLabels<'_>,
     verbose: bool,
@@ -323,7 +324,7 @@ fn render_skill(
     Ok(())
 }
 
-fn render_mcp(out: &mut impl Write, change: &McpChange<'_>, verbose: bool) -> io::Result<()> {
+fn render_mcp(out: &mut Text<'_>, change: &McpChange<'_>, verbose: bool) -> io::Result<()> {
     writeln!(out)?;
     wrapped(
         out,
@@ -390,7 +391,7 @@ fn render_mcp(out: &mut impl Write, change: &McpChange<'_>, verbose: bool) -> io
 }
 
 fn render_server(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     role: &str,
     server: &Server,
     all_tools: bool,
@@ -427,7 +428,7 @@ fn render_server(
 }
 
 fn render_finding(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     status: &str,
     change: &FindingDelta<'_>,
     labels: SkillLocationLabels<'_>,

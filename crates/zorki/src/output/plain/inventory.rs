@@ -5,11 +5,12 @@ use zorki_core::inventory::{
     ProjectScope, Scope, Skill, SkillId, SkillLocation, SourceKind,
 };
 
+use super::Text;
+pub(super) use super::layout::safe_text;
 use super::{render_servers, render_warnings};
-use crate::evidence::is_bidi_control;
 
-pub(crate) fn render_summary(out: &mut impl Write, inventory: &Inventory) -> io::Result<()> {
-    writeln!(out, "ZORKI | Local environment")?;
+pub(crate) fn render_summary(out: &mut Text<'_>, inventory: &Inventory) -> io::Result<()> {
+    out.heading(format_args!("ZORKI | Local environment"))?;
     let scope = match inventory.project() {
         ProjectScope::WorkingDirectory => "User + current project",
         ProjectScope::Selected => "User + selected project",
@@ -57,7 +58,7 @@ pub(crate) fn render_summary(out: &mut impl Write, inventory: &Inventory) -> io:
 }
 
 fn render_counts(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     configs: usize,
     skills: usize,
     servers: usize,
@@ -75,11 +76,11 @@ fn render_counts(
 }
 
 pub(crate) fn render_inventory(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     inventory: &Inventory,
     verbose: bool,
 ) -> io::Result<()> {
-    writeln!(out, "ZORKI | local discovery")?;
+    out.heading(format_args!("ZORKI | local discovery"))?;
     let skills = inventory.skill_count();
     let servers = inventory.server_count();
     render_counts(out, inventory.configuration_count(), skills, servers)?;
@@ -214,11 +215,7 @@ pub(crate) fn render_inventory(
     Ok(())
 }
 
-fn render_location(
-    out: &mut impl Write,
-    location: &SkillLocation,
-    verbose: bool,
-) -> io::Result<()> {
+fn render_location(out: &mut Text<'_>, location: &SkillLocation, verbose: bool) -> io::Result<()> {
     let count = location.skills.len();
     let title = format!(
         "{} | {}",
@@ -258,7 +255,7 @@ fn render_location(
 }
 
 fn render_skill(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     skill: &Skill,
     location: &SkillLocation,
     verbose: bool,
@@ -324,7 +321,7 @@ fn render_skill(
     Ok(())
 }
 
-fn render_lock(out: &mut impl Write, status: &LockStatus) -> io::Result<()> {
+fn render_lock(out: &mut Text<'_>, status: &LockStatus) -> io::Result<()> {
     if matches!(status, LockStatus::NotChecked) {
         return Ok(());
     }
@@ -354,7 +351,7 @@ fn render_lock(out: &mut impl Write, status: &LockStatus) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn render_lock_status(out: &mut impl Write, status: &LockStatus) -> io::Result<()> {
+pub(super) fn render_lock_status(out: &mut Text<'_>, status: &LockStatus) -> io::Result<()> {
     write!(out, "  skills-lock.json · ")?;
     match status {
         LockStatus::NotChecked => writeln!(out, "Not checked"),
@@ -415,39 +412,6 @@ fn display_path(location: &SkillLocation, id: &SkillId) -> String {
     safe_text(&format!("{}/{}", location.label, id.relative_path))
 }
 
-pub(super) fn safe_text(text: &str) -> String {
-    let mut output = String::new();
-    for letter in text.chars() {
-        if letter.is_control() || is_bidi_control(letter) {
-            output.extend(letter.escape_unicode());
-        } else {
-            output.push(letter);
-        }
-    }
-    output
-}
-
-pub(super) fn wrapped(out: &mut impl Write, padding: &str, mut text: &str) -> io::Result<()> {
-    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
-
-    let width = 80 - padding.len();
-    while text.width() > width {
-        let mut columns = 0;
-        let mut end = 0;
-        let mut space = None;
-        for (index, letter) in text.char_indices() {
-            columns += letter.width().unwrap_or_default();
-            if columns > width {
-                break;
-            }
-            if letter == ' ' && index > 0 {
-                space = Some(index);
-            }
-            end = index + letter.len_utf8();
-        }
-        let split = space.unwrap_or(end);
-        writeln!(out, "{padding}{}", &text[..split])?;
-        text = text[split..].strip_prefix(' ').unwrap_or(&text[split..]);
-    }
-    writeln!(out, "{padding}{text}")
+pub(super) fn wrapped(out: &mut Text<'_>, padding: &str, text: &str) -> io::Result<()> {
+    out.line(padding, text)
 }

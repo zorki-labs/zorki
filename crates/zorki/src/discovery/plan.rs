@@ -198,7 +198,7 @@ mod tests {
             let render = || {
                 let mut out = Vec::new();
                 render_changes(
-                    &mut out,
+                    &mut crate::text(&mut out),
                     "User only",
                     &baseline,
                     &changes,

@@ -93,8 +93,14 @@ mod tests {
         for verbose in [false, true] {
             let mut first = Vec::new();
             let mut second = Vec::new();
-            crate::output::plain::render_inspect(&mut first, &inspected, verbose).unwrap();
-            crate::output::plain::render_inspect(&mut second, &inspected, verbose).unwrap();
+            crate::output::plain::render_inspect(&mut crate::text(&mut first), &inspected, verbose)
+                .unwrap();
+            crate::output::plain::render_inspect(
+                &mut crate::text(&mut second),
+                &inspected,
+                verbose,
+            )
+            .unwrap();
             assert_eq!(first, second);
             let output = String::from_utf8(first).unwrap();
             assert!(output.contains("scripts/send.py:2"));
@@ -103,8 +109,8 @@ mod tests {
         }
         let mut first = Vec::new();
         let mut second = Vec::new();
-        crate::output::json::v1::render_inspect(&mut first, &inspected).unwrap();
-        crate::output::json::v1::render_inspect(&mut second, &inspected).unwrap();
+        crate::output::json::v1::render_inspect(&mut crate::text(&mut first), &inspected).unwrap();
+        crate::output::json::v1::render_inspect(&mut crate::text(&mut second), &inspected).unwrap();
         assert_eq!(first, second);
         let json = String::from_utf8(first).unwrap();
         assert!(!json.contains("formatter"));

@@ -1,3 +1,4 @@
+use crate::output::plain::Text;
 use std::io::{self, Write};
 
 use zorki_core::environment::{
@@ -15,7 +16,7 @@ use super::{
 };
 
 pub(super) fn render(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     scope: &str,
     baseline: &Baseline,
     report: &Changes<'_>,
@@ -23,7 +24,7 @@ pub(super) fn render(
     labels: SkillLocationLabels<'_>,
     verbose: bool,
 ) -> io::Result<()> {
-    writeln!(out, "ZORKI | Package Changes")?;
+    out.heading(format_args!("ZORKI | Package Changes"))?;
     writeln!(out, "  {scope}")?;
     render_summary(out, packages)?;
     render_finding_summary(out, report)?;
@@ -105,7 +106,7 @@ pub(super) fn render(
     )
 }
 
-fn render_summary(out: &mut impl Write, packages: &PackageChanges<'_>) -> io::Result<()> {
+fn render_summary(out: &mut Text<'_>, packages: &PackageChanges<'_>) -> io::Result<()> {
     for (noun, counts) in [
         (
             "Skills",
@@ -173,7 +174,7 @@ fn tally(changes: impl Iterator<Item = Change>) -> [usize; 4] {
 }
 
 fn render_skill(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     package: &PackageChange<'_>,
     labels: SkillLocationLabels<'_>,
     manifest_comparable: bool,
@@ -241,7 +242,7 @@ fn render_skill(
     Ok(())
 }
 
-fn render_current_manifest(out: &mut impl Write, current: &PackageReport) -> io::Result<()> {
+fn render_current_manifest(out: &mut Text<'_>, current: &PackageReport) -> io::Result<()> {
     for evidence in current.matched_capabilities() {
         let capability = evidence.capability;
         for source in [CapabilitySource::Instruction, CapabilitySource::Example] {
@@ -262,7 +263,7 @@ fn render_current_manifest(out: &mut impl Write, current: &PackageReport) -> io:
     Ok(())
 }
 
-fn render_script(out: &mut impl Write, file: &ScriptChange<'_>) -> io::Result<()> {
+fn render_script(out: &mut Text<'_>, file: &ScriptChange<'_>) -> io::Result<()> {
     wrapped(
         out,
         "    ",
@@ -316,7 +317,7 @@ fn render_script(out: &mut impl Write, file: &ScriptChange<'_>) -> io::Result<()
 }
 
 fn render_capability(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     package: &PackageChange<'_>,
     item: &CapabilityChange,
     verbose: bool,

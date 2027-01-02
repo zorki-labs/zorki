@@ -1,3 +1,4 @@
+use crate::output::plain::Text;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 
@@ -16,7 +17,7 @@ use super::inventory::{origin_text, plural, render_lock_status, safe_text, scope
 use super::package_review;
 
 pub(crate) fn render_review(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     inventory: &Inventory,
     report: &ReviewReport,
     verbose: bool,
@@ -28,7 +29,7 @@ pub(crate) fn render_review(
     } else {
         "Skills Security Review"
     };
-    writeln!(out, "ZORKI | {title}")?;
+    out.heading(format_args!("ZORKI | {title}"))?;
     let scope = match inventory.project() {
         ProjectScope::UserOnly => "User only",
         ProjectScope::SameAsHome => "User only (project is home)",
@@ -235,7 +236,7 @@ pub(crate) fn render_review(
 }
 
 fn render_capabilities(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     inventory: &Inventory,
     report: &ReviewReport,
     verbose: bool,
@@ -318,7 +319,7 @@ pub(super) fn capability_label(capability: Capability) -> &'static str {
 }
 
 fn render_coverage(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     inventory: &Inventory,
     report: &ReviewReport,
     verbose: bool,
@@ -389,7 +390,7 @@ fn render_coverage(
 }
 
 fn render_copies(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     inventory: &Inventory,
     comparison: &Comparison,
     pad: &str,

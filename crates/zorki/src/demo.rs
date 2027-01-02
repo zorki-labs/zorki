@@ -47,7 +47,8 @@ mod tests {
         assert_eq!(inspection.review().coverage(), Coverage::Complete);
         assert_eq!(inspection.package().matched_capabilities().len(), 0);
         let mut output = Vec::new();
-        crate::output::plain::render_skill_demo(&mut output, &inspection).unwrap();
+        crate::output::plain::render_skill_demo(&mut crate::text(&mut output), &inspection)
+            .unwrap();
         assert!(!String::from_utf8(output).unwrap().contains("CAP-001"));
     }
 }

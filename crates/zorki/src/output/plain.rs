@@ -6,6 +6,8 @@ pub(crate) mod explain;
 mod inspect;
 pub(crate) use inspect::{render_inspect, render_skill_demo};
 mod inventory;
+mod layout;
+pub(crate) use layout::{Layout, Text};
 mod package_review;
 pub(crate) use inventory::{render_inventory, render_summary};
 mod review;
@@ -18,7 +20,7 @@ use zorki_core::mcp::{
     Transport, Warning,
 };
 
-pub(crate) fn render(out: &mut impl Write, report: &Report, demo: bool) -> io::Result<()> {
+pub(crate) fn render(out: &mut Text<'_>, report: &Report, demo: bool) -> io::Result<()> {
     let current = report.after();
     let before = report.before();
     let mode = if demo {
@@ -28,7 +30,8 @@ pub(crate) fn render(out: &mut impl Write, report: &Report, demo: bool) -> io::R
     } else {
         "configuration scan"
     };
-    writeln!(out, "ZORKI | {mode}\n\nSources")?;
+    out.heading(format_args!("ZORKI | {mode}"))?;
+    writeln!(out, "\nSources")?;
     for snapshot in before.into_iter().chain([current]) {
         let section = snapshot.format.server_section();
         let coverage = if snapshot.has_server_section {
@@ -97,7 +100,7 @@ pub(crate) fn render(out: &mut impl Write, report: &Report, demo: bool) -> io::R
     Ok(())
 }
 
-fn render_warnings(out: &mut impl Write, snapshot: &Snapshot) -> io::Result<()> {
+fn render_warnings(out: &mut Text<'_>, snapshot: &Snapshot) -> io::Result<()> {
     for warning in &snapshot.warnings {
         match warning {
             Warning::OtherTopLevelSettings => {
@@ -142,7 +145,7 @@ fn render_warnings(out: &mut impl Write, snapshot: &Snapshot) -> io::Result<()> 
 }
 
 fn render_servers(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     current: &Snapshot,
     before: Option<&Snapshot>,
 ) -> io::Result<()> {
@@ -193,7 +196,7 @@ fn render_servers(
 }
 
 fn render_changes(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     before: &Snapshot,
     after: &Snapshot,
     group: &ServerChanges,
@@ -308,7 +311,7 @@ fn render_changes(
     Ok(())
 }
 
-fn source_prefix(out: &mut impl Write, source: &Snapshot, key: &str) -> io::Result<()> {
+fn source_prefix(out: &mut Text<'_>, source: &Snapshot, key: &str) -> io::Result<()> {
     write!(
         out,
         "      {} {:?} | {key} ",
@@ -317,7 +320,7 @@ fn source_prefix(out: &mut impl Write, source: &Snapshot, key: &str) -> io::Resu
     )
 }
 
-fn write_list(out: &mut impl Write, server: Option<&Server>, setting: Setting) -> io::Result<()> {
+fn write_list(out: &mut Text<'_>, server: Option<&Server>, setting: Setting) -> io::Result<()> {
     let Some(server) = server else {
         return writeln!(out, "(server absent)");
     };

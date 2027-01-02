@@ -1,3 +1,4 @@
+use crate::output::plain::Text;
 use std::io::{self, Write};
 
 use zorki_core::coverage::{BodyCoverage, Coverage};
@@ -13,10 +14,10 @@ use super::package_review::{
 };
 use super::review::capability_label;
 
-pub(crate) fn render_skill_demo(out: &mut impl Write, inspection: &Inspection) -> io::Result<()> {
+pub(crate) fn render_skill_demo(out: &mut Text<'_>, inspection: &Inspection) -> io::Result<()> {
     let review = inspection.review();
     let findings = review.findings().len();
-    writeln!(out, "ZORKI | Built-in Skill demo")?;
+    out.heading(format_args!("ZORKI | Built-in Skill demo"))?;
     wrapped(
         out,
         "  ",
@@ -44,7 +45,7 @@ pub(crate) fn render_skill_demo(out: &mut impl Write, inspection: &Inspection) -
 }
 
 pub(crate) fn render_inspect(
-    out: &mut impl Write,
+    out: &mut Text<'_>,
     inspection: &Inspection,
     verbose: bool,
 ) -> io::Result<()> {
@@ -53,7 +54,7 @@ pub(crate) fn render_inspect(
     let bodies = review.bodies_reviewed();
     let scripts = summary.inspected;
     let findings = review.findings().len();
-    writeln!(out, "ZORKI | Inspect")?;
+    out.heading(format_args!("ZORKI | Inspect"))?;
     wrapped(
         out,
         "  ",
@@ -156,7 +157,7 @@ pub(crate) fn render_inspect(
     )
 }
 
-fn render_capabilities(out: &mut impl Write, inspection: &Inspection) -> io::Result<()> {
+fn render_capabilities(out: &mut Text<'_>, inspection: &Inspection) -> io::Result<()> {
     let sources = inspection.package().matched_capabilities();
     if sources.len() == 0 && inspection.review().coverage() == Coverage::Complete {
         writeln!(
@@ -189,7 +190,7 @@ fn coverage_label(coverage: Coverage) -> &'static str {
 /// Names shown before a default report refers to `--verbose`.
 const OUTSIDE_PREVIEW: usize = 20;
 
-fn render_outside(out: &mut impl Write, outside: &OutsideCode, verbose: bool) -> io::Result<()> {
+fn render_outside(out: &mut Text<'_>, outside: &OutsideCode, verbose: bool) -> io::Result<()> {
     let entries = outside.entries();
     if !entries.is_empty() {
         writeln!(out, "\n  Possible code outside inspection scope")?;

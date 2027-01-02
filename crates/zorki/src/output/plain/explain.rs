@@ -1,3 +1,4 @@
+use crate::output::plain::Text;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
@@ -24,7 +25,7 @@ impl Explanation {
             .map(Self::Capability)
     }
 
-    fn render(&self, out: &mut impl Write) -> io::Result<()> {
+    fn render(&self, out: &mut Text<'_>) -> io::Result<()> {
         match self {
             Self::Rule(rule) => render_rule(out, rule),
             Self::Capability(capability) => render_capability(out, *capability),
@@ -34,7 +35,9 @@ impl Explanation {
 
 pub(crate) fn run(id: Option<&str>) -> ExitCode {
     if let Some(explanation) = id.and_then(Explanation::lookup) {
-        return print_report(ExitCode::SUCCESS, |out| explanation.render(out));
+        return print_report(ExitCode::SUCCESS, |out| {
+            explanation.render(&mut Text::new(out, super::Layout::PLAIN))
+        });
     }
 
     let reason = if id.is_some() {
@@ -52,7 +55,7 @@ pub(crate) fn run(id: Option<&str>) -> ExitCode {
     ExitCode::from(2)
 }
 
-fn render_rule(out: &mut impl Write, rule: &Rule) -> io::Result<()> {
+fn render_rule(out: &mut Text<'_>, rule: &Rule) -> io::Result<()> {
     writeln!(
         out,
         "{} · {}\n  Type        Security finding\n  Ruleset     {RULESET}\n  Priority    {}\n  Confidence  {}",
@@ -63,7 +66,7 @@ fn render_rule(out: &mut impl Write, rule: &Rule) -> io::Result<()> {
     section(out, "Limits", rule.limitation)
 }
 
-fn render_capability(out: &mut impl Write, capability: Capability) -> io::Result<()> {
+fn render_capability(out: &mut Text<'_>, capability: Capability) -> io::Result<()> {
     let (action, evidence, limit) = match capability {
         Capability::NetworkAccess => (
             "Access a network resource.",
@@ -103,7 +106,7 @@ fn render_capability(out: &mut impl Write, capability: Capability) -> io::Result
     section(out, "Limits", limit)
 }
 
-fn section(out: &mut impl Write, title: &str, text: &str) -> io::Result<()> {
+fn section(out: &mut Text<'_>, title: &str, text: &str) -> io::Result<()> {
     writeln!(out, "\n  {title}")?;
     wrapped(out, "    ", text)
 }
